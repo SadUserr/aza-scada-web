@@ -103,13 +103,30 @@ SESSION_SAVE_EVERY_REQUEST = True
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"
 
-# Políticas definidas en el informe (7.1)
+# Políticas definidas en el informe (7.1) — valores iniciales de ConfiguracionSeguridad
 MAX_INTENTOS_FALLIDOS = 5
 MINUTOS_BLOQUEO = 15
 LARGO_MIN_PASSWORD = 12
 API_LIMITE_POR_MINUTO = int(os.getenv("API_LIMITE_POR_MINUTO", "120"))   # límite por IP a la API (7.2)
 API_MAX_BYTES = 10_000
 TRUSTED_PROXY_HOPS = int(os.getenv("TRUSTED_PROXY_HOPS", "1" if _render_host else "0"))
+
+# Recuperación de contraseña vía correo electrónico (SMTP por variables de entorno)
+EMAIL_HOST = os.getenv("EMAIL_HOST", "").strip()
+EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
+EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "").strip()
+EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
+EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "1") == "1"
+EMAIL_USE_SSL = os.getenv("EMAIL_USE_SSL", "0") == "1"
+EMAIL_TIMEOUT = int(os.getenv("EMAIL_TIMEOUT", "10"))
+DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", EMAIL_HOST_USER or "no-reply@aza-scada.local")
+if EMAIL_HOST:
+    EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+elif _TESTING:
+    EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+else:
+    EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+PASSWORD_RESET_TIMEOUT = int(os.getenv("PASSWORD_RESET_TIMEOUT", "1800"))  # 30 minutos
 
 # Registro de eventos de seguridad (7.2, OWASP A09): logins, bloqueos, tokens inválidos y acciones
 # del Administrador. Nunca se registran contraseñas ni tokens en claro.

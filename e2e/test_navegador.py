@@ -176,14 +176,17 @@ class E2E(StaticLiveServerTestCase):
         finally:
             tablet.close()
 
-    def test_PF12_administrador_gestiona_tokens_y_solicitudes(self):
+    def test_PF12_administrador_gestiona_politica_correo_y_tokens(self):
         self.page.goto(self.live_server_url + "/recuperar/")
-        self.page.fill("input[name=username]", "op")
-        self.page.click("button:has-text('Enviar solicitud')")
-        expect(self.page.locator(".msg")).to_contain_text("Si la cuenta existe")
+        self.page.fill("input[name=email]", "op@aza.local")
+        self.page.click("button:has-text('Enviar enlace de recuperación')")
+        expect(self.page.locator(".msg")).to_contain_text("Si el correo ingresado corresponde a una cuenta activa")
         self.entrar("adm")
-        expect(self.page.locator("body")).to_contain_text("Solicitudes de recuperación")
-        self.captura("07_usuarios_solicitud")
+        expect(self.page.locator("body")).to_contain_text("Política de bloqueo de acceso")
+        self.page.fill("input[name=max_intentos_fallidos]", "4")
+        self.page.click("button:has-text('Guardar política de intentos')")
+        expect(self.page.locator(".msg")).to_contain_text("máximo 4 intentos fallidos")
+        self.captura("07_usuarios_politica")
         self.page.goto(self.live_server_url + "/administracion/tokens/")
         self.page.fill("input[name=nombre]", "Cámara línea 1 (APP-AZA)")
         self.page.click("button:has-text('Generar token')")
@@ -192,4 +195,5 @@ class E2E(StaticLiveServerTestCase):
         self.page.goto(self.live_server_url + "/administracion/panel/")
         expect(self.page.locator("body")).to_contain_text("Bitácora de auditoría")
         expect(self.page.locator("body")).to_contain_text("Emisión de token")
+        expect(self.page.locator("body")).to_contain_text("Comparación de eficiencia de usuarios")
         self.captura("10_admin_panel_auditoria")

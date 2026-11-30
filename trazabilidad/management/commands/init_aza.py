@@ -18,6 +18,7 @@ class Command(BaseCommand):
             self.stdout.write("El administrador ya existe; no se modifica.")
             return
         u = Usuario(username=user, nombre_completo="Administrador inicial",
+                    email=os.getenv("ADMIN_EMAIL", f"{user}@aza.local"),
                     rol=Rol.objects.get(nombre=Rol.ADMINISTRADOR), cambio_obligatorio=True, is_staff=True, is_superuser=True)
         u.set_password(pwd)
         u.save()

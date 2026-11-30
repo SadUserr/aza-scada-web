@@ -1,5 +1,7 @@
+from django.conf import settings
 from django.contrib.auth.models import AbstractUser
 from django.db import models
+from django.db.models import Q
 from django.utils import timezone
 
 
@@ -34,3 +36,42 @@ class Usuario(AbstractUser):
 
     def __str__(self):
         return self.nombre_completo or self.username
+
+
+class ConfiguracionSeguridad(models.Model):
+    """Política editable de bloqueo por intentos fallidos (registro único pk=1)."""
+    MIN_INTENTOS, MAX_INTENTOS = 3, 15
+    MIN_BLOQUEO, MAX_BLOQUEO = 1, 120
+
+    max_intentos_fallidos = models.PositiveSmallIntegerField(default=5)
+    minutos_bloqueo = models.PositiveSmallIntegerField(default=15)
+    actualizado_en = models.DateTimeField(auto_now=True)
+    actualizado_por = models.ForeignKey(
+        Usuario, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(max_intentos_fallidos__gte=3, max_intentos_fallidos__lte=15),
+                name="ck_seguridad_max_intentos",
+            ),
+            models.CheckConstraint(
+                condition=Q(minutos_bloqueo__gte=1, minutos_bloqueo__lte=120),
+                name="ck_seguridad_min_bloqueo",
+            ),
+        ]
+
+    @classmethod
+    def actual(cls):
+        obj, _ = cls.objects.get_or_create(
+            pk=1,
+            defaults={
+                "max_intentos_fallidos": getattr(settings, "MAX_INTENTOS_FALLIDOS", 5),
+                "minutos_bloqueo": getattr(settings, "MINUTOS_BLOQUEO", 15),
+            },
+        )
+        return obj
+
+    def __str__(self):
+        return f"Máx. {self.max_intentos_fallidos} intentos / {self.minutos_bloqueo} min bloqueo"

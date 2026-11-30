@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block title %}Restablecer contraseña{% endblock %}
+{% block content %}
+<div class="center" style="padding:12px 0">
+  {% if enlace_invalido %}
+  <div class="auth-card" style="max-inline-size:460px">
+    <span class="page-kicker">Recuperación vía correo · Enlace no válido</span>
+    <h1>Enlace expirado o utilizado</h1>
+    <p class="muted" style="margin-block:8px 16px">
+      Este enlace de recuperación ya fue utilizado o superó su vigencia de 30 minutos. Solicita uno nuevo desde la pantalla de recuperación.
+    </p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <a class="btn" href="{% url 'recuperar' %}">Solicitar nuevo enlace</a>
+      <a class="btn sec" href="{% url 'login' %}">Volver al acceso</a>
+    </div>
+  </div>
+  {% else %}
+  <form method="post" class="auth-card" style="max-inline-size:460px">
+    {% csrf_token %}
+    <span class="page-kicker">Recuperación vía correo · Nueva contraseña</span>
+    <h1>Definir nueva contraseña</h1>
+    <p class="muted" style="margin-block:4px 12px">
+      Cuenta verificada: <strong>{{ cuenta.username }}</strong> ({{ cuenta.email }}). Define una nueva contraseña cumpliendo la política de seguridad.
+    </p>
+
+    {% if error %}<div class="err" role="alert">{{ error }}</div>{% endif %}
+    {% if fallos %}
+      <div class="err" role="alert">
+        <strong>Requisitos incumplidos:</strong>
+        <ul>{% for f in fallos %}<li>{{ f }}</li>{% endfor %}</ul>
+      </div>
+    {% endif %}
+
+    <label for="id-nueva">Nueva contraseña</label>
+    <div class="pwd-wrap">
+      <input id="id-nueva" type="password" name="nueva" autocomplete="new-password" required>
+      <button type="button" class="pwd-toggle" data-pwd-toggle="id-nueva" aria-pressed="false">MOSTRAR</button>
+    </div>
+
+    <ul class="policy-list" id="policy-check" aria-label="Requisitos de seguridad de contraseña">
+      <li data-rule="len">○ Mínimo 12 caracteres</li>
+      <li data-rule="up">○ Al menos una letra mayúscula (A–Z)</li>
+      <li data-rule="low">○ Al menos una letra minúscula (a–z)</li>
+      <li data-rule="num">○ Al menos un dígito numérico (0–9)</li>
+      <li data-rule="sym">○ Al menos un carácter especial (!@#$%…)</li>
+    </ul>
+
+    <label for="id-confirmacion">Confirmar nueva contraseña</label>
+    <div class="pwd-wrap">
+      <input id="id-confirmacion" type="password" name="confirmacion" autocomplete="new-password" required>
+      <button type="button" class="pwd-toggle" data-pwd-toggle="id-confirmacion" aria-pressed="false">MOSTRAR</button>
+    </div>
+
+    <div style="display:flex;gap:8px;margin-block-start:16px;flex-wrap:wrap">
+      <button class="btn" type="submit">Guardar nueva contraseña</button>
+      <a class="btn sec" href="{% url 'login' %}">Cancelar</a>
+    </div>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block js %}
+<script>
+(function(){
+  const inp = document.getElementById('id-nueva');
+  const list = document.getElementById('policy-check');
+  if (!inp || !list) return;
+  const rules = {
+    len: v => v.length >= 12,
+    up:  v => /[A-ZÁÉÍÓÚÑ]/.test(v),
+    low: v => /[a-záéíóúñ]/.test(v),
+    num: v => /\d/.test(v),
+    sym: v => /[^A-Za-z0-9ÁÉÍÓÚÑáéíóúñ]/.test(v)
+  };
+  inp.addEventListener('input', function() {
+    const v = inp.value;
+    Object.keys(rules).forEach(function(k) {
+      const li = list.querySelector(`[data-rule="${k}"]`);
+      if (!li) return;
+      const ok = rules[k](v);
+      li.classList.toggle('met', ok);
+      li.textContent = (ok ? '✓ ' : '○ ') + li.textContent.replace(/^[✓○]\s*/, '');
+    });
+  });
+})();
+</script>
+{% endblock %}

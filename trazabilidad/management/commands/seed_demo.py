@@ -55,6 +55,10 @@ class Command(BaseCommand):
             self.stderr.write("Primero ejecuta init_aza (necesita un administrador).")
             return
 
+        if not admin.email:
+            admin.email = f"{admin.username}@aza.local"
+            admin.save(update_fields=["email"])
+
         ops = {}
         op_specs = (
             ("operador1", "Operador Turno Mañana"),
@@ -65,16 +69,24 @@ class Command(BaseCommand):
             u = Usuario.objects.filter(username=username).first()
             if not u:
                 pwd = "Tmp" + secrets.token_urlsafe(6) + "9a"
-                u = Usuario(username=username, nombre_completo=nombre, rol=Rol.objects.get(nombre=Rol.OPERADOR), cambio_obligatorio=True)
+                u = Usuario(username=username, nombre_completo=nombre, email=f"{username}@aza.local",
+                            rol=Rol.objects.get(nombre=Rol.OPERADOR), cambio_obligatorio=True)
                 u.set_password(pwd)
                 u.save()
+            elif not u.email:
+                u.email = f"{username}@aza.local"
+                u.save(update_fields=["email"])
             ops[username] = u
 
-        if not Usuario.objects.filter(username="supervisor1").exists():
-            u = Usuario(username="supervisor1", nombre_completo="Supervisor de Calidad",
+        sup = Usuario.objects.filter(username="supervisor1").first()
+        if not sup:
+            u = Usuario(username="supervisor1", nombre_completo="Supervisor de Calidad", email="supervisor1@aza.local",
                         rol=Rol.objects.get(nombre=Rol.SUPERVISOR), cambio_obligatorio=True)
             u.set_password("Tmp" + secrets.token_urlsafe(6) + "9a")
             u.save()
+        elif not sup.email:
+            sup.email = "supervisor1@aza.local"
+            sup.save(update_fields=["email"])
 
         ahora = timezone.now()
         l1, _ = Lote.objects.get_or_create(

@@ -1,5 +1,5 @@
 from django import forms
-from cuentas.models import Rol, Usuario
+from cuentas.models import ConfiguracionSeguridad, Rol, Usuario
 from .models import Lote, Observacion, Receta
 
 
@@ -55,6 +55,7 @@ class LoteForm(forms.ModelForm):
 class UsuarioForm(forms.Form):
     nombre_completo = forms.CharField(max_length=150)
     username = forms.CharField(max_length=100)
+    email = forms.EmailField(max_length=254, required=True, label="Correo electrónico")
     rol = forms.ModelChoiceField(Rol.objects.all(), empty_label=None)
 
     def clean_username(self):
@@ -62,6 +63,29 @@ class UsuarioForm(forms.Form):
         if Usuario.objects.filter(username=u).exists():
             raise forms.ValidationError("El nombre de usuario ya existe.")
         return u
+
+    def clean_email(self):
+        em = self.cleaned_data["email"].strip().lower()
+        if Usuario.objects.filter(email__iexact=em).exists():
+            raise forms.ValidationError("Ya existe una cuenta registrada con ese correo electrónico.")
+        return em
+
+
+class ConfigSeguridadForm(forms.ModelForm):
+    max_intentos_fallidos = forms.IntegerField(
+        min_value=ConfiguracionSeguridad.MIN_INTENTOS,
+        max_value=ConfiguracionSeguridad.MAX_INTENTOS,
+        label="Límite de intentos fallidos",
+    )
+    minutos_bloqueo = forms.IntegerField(
+        min_value=ConfiguracionSeguridad.MIN_BLOQUEO,
+        max_value=ConfiguracionSeguridad.MAX_BLOQUEO,
+        label="Duración del bloqueo (min)",
+    )
+
+    class Meta:
+        model = ConfiguracionSeguridad
+        fields = ["max_intentos_fallidos", "minutos_bloqueo"]
 
 
 class ObservacionForm(forms.ModelForm):

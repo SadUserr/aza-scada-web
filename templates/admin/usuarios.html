@@ -26,49 +26,15 @@
     <div class="kpi-sub">{{ resumen.tokens_activos }} estaciones API activas</div>
   </article>
   <article class="kpi-tile">
-    <span class="kpi-lbl">Alarmas críticas (7d)</span>
-    <div class="kpi" style="color:{% if resumen.alarmas_criticas %}var(--bad-ink){% else %}var(--ok-ink){% endif %}">{{ resumen.alarmas_criticas }}</div>
-    <div class="kpi-sub">Cuentas bloqueadas: {{ resumen.cuentas_bloqueadas }}</div>
+    <span class="kpi-lbl">Seguridad de acceso</span>
+    <div class="kpi">{{ resumen.max_intentos_fallidos }} <span style="font-size:.9rem;color:var(--muted)">intentos</span></div>
+    <div class="kpi-sub">Bloqueo: {{ resumen.minutos_bloqueo }} min · Bloqueadas: {{ resumen.cuentas_bloqueadas }}</div>
   </article>
   <article class="kpi-tile">
     <span class="kpi-lbl">Acciones auditadas hoy</span>
     <div class="kpi">{{ resumen.acciones_hoy }}</div>
     <div class="kpi-sub"><a href="{% url 'adm_panel' %}">Revisar bitácora completa →</a></div>
   </article>
-</section>
-{% endif %}
-
-{% if solicitudes %}
-<section class="card" style="border-inline-start:4px solid var(--warn-accent);background:var(--warn-bg)">
-  <div class="card-header" style="border-color:var(--warn-border)">
-    <span class="card-title" style="color:var(--warn-ink)">⚠ Solicitudes de recuperación de contraseña pendientes</span>
-    <span class="tag warn">{{ solicitudes|length }} pendiente{{ solicitudes|length|pluralize }}</span>
-  </div>
-  <div class="table-wrapper" tabindex="0" role="region" aria-label="Solicitudes de recuperación pendientes">
-    <table>
-      <thead>
-        <tr>
-          <th scope="col">Fecha solicitud</th>
-          <th scope="col">Cuenta solicitante</th>
-          <th scope="col">Acción administrativa</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for a in solicitudes %}
-        <tr>
-          <td class="mono">{{ a.fecha|date:"d/m/Y H:i" }}</td>
-          <td><strong>{{ a.usuario.username }}</strong> · {{ a.usuario.nombre_completo }}</td>
-          <td>
-            <form class="sec-form" method="post" action="{% url 'adm_usuario_accion' a.usuario_id %}">
-              {% csrf_token %}
-              <button class="btn sm" type="submit" name="accion" value="reset">Asignar contraseña temporal</button>
-            </form>
-          </td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
 </section>
 {% endif %}
 
@@ -90,7 +56,7 @@
       <table>
         <thead>
           <tr>
-            <th scope="col">Usuario / Nombre</th>
+            <th scope="col">Usuario / Correo</th>
             <th scope="col">Perfil de planta</th>
             <th scope="col">Estado</th>
             <th scope="col">Último acceso</th>
@@ -101,8 +67,13 @@
           {% for u in usuarios %}
           <tr>
             <td>
-              <strong>{{ u.username }}</strong>
-              <div class="muted">{{ u.nombre_completo }}</div>
+              <strong>{{ u.username }}</strong> · <span class="muted">{{ u.nombre_completo }}</span>
+              <form class="sec-form" method="post" action="{% url 'adm_usuario_accion' u.pk %}" style="display:flex;gap:4px;align-items:center;margin-block-start:4px">
+                {% csrf_token %}
+                <input type="hidden" name="accion" value="email">
+                <input type="email" name="email" value="{{ u.email }}" placeholder="Sin correo asignado" aria-label="Correo de {{ u.username }}" style="margin:0;padding:4px 8px;font-size:.78rem;min-inline-size:180px">
+                <button class="btn sec sm" type="submit" style="padding:4px 8px;font-size:.74rem">Guardar</button>
+              </form>
             </td>
             <td>
               <form class="sec-form" method="post" action="{% url 'adm_usuario_accion' u.pk %}">
@@ -136,28 +107,60 @@
     </div>
   </section>
 
-  <form method="post" class="card" style="align-self:start">
-    {% csrf_token %}
-    <input type="hidden" name="accion" value="crear">
-    <div class="card-header">
-      <h2>Crear nuevo usuario</h2>
-    </div>
-    {{ form.non_field_errors }}
+  <div style="display:flex;flex-direction:column;gap:16px;align-self:start">
+    <form method="post" class="card">
+      {% csrf_token %}
+      <input type="hidden" name="accion" value="crear">
+      <div class="card-header">
+        <h2>Crear nuevo usuario</h2>
+      </div>
+      {{ form.non_field_errors }}
 
-    <label for="{{ form.nombre_completo.id_for_label }}">Nombre completo</label>
-    {{ form.nombre_completo }}
-    {{ form.nombre_completo.errors }}
+      <label for="{{ form.nombre_completo.id_for_label }}">Nombre completo</label>
+      {{ form.nombre_completo }}
+      {{ form.nombre_completo.errors }}
 
-    <label for="{{ form.username.id_for_label }}">Identificador de usuario</label>
-    {{ form.username }}
-    {{ form.username.errors }}
+      <label for="{{ form.username.id_for_label }}">Identificador de usuario</label>
+      {{ form.username }}
+      {{ form.username.errors }}
 
-    <label for="{{ form.rol.id_for_label }}">Perfil de acceso</label>
-    {{ form.rol }}
+      <label for="{{ form.email.id_for_label }}">Correo electrónico (recuperación)</label>
+      {{ form.email }}
+      {{ form.email.errors }}
 
-    <p class="muted mt-sm">El sistema generará automáticamente una contraseña temporal con cambio obligatorio en el primer inicio de sesión.</p>
-    <button class="btn mt-md" type="submit" style="inline-size:100%">Crear usuario</button>
-  </form>
+      <label for="{{ form.rol.id_for_label }}">Perfil de acceso</label>
+      {{ form.rol }}
+
+      <p class="muted mt-sm">El sistema generará automáticamente una contraseña temporal con cambio obligatorio en el primer inicio de sesión. La recuperación posterior se realiza vía correo electrónico.</p>
+      <button class="btn mt-md" type="submit" style="inline-size:100%">Crear usuario</button>
+    </form>
+
+    <form method="post" class="card">
+      {% csrf_token %}
+      <input type="hidden" name="accion" value="seguridad">
+      <div class="card-header">
+        <h2>Política de bloqueo de acceso</h2>
+        <span class="tag info">SEGURIDAD</span>
+      </div>
+      {{ seg_form.non_field_errors }}
+
+      <label for="{{ seg_form.max_intentos_fallidos.id_for_label }}">Límite de intentos fallidos (3 – 15)</label>
+      {{ seg_form.max_intentos_fallidos }}
+      {{ seg_form.max_intentos_fallidos.errors }}
+
+      <label for="{{ seg_form.minutos_bloqueo.id_for_label }}">Minutos de bloqueo temporal (1 – 120)</label>
+      {{ seg_form.minutos_bloqueo }}
+      {{ seg_form.minutos_bloqueo.errors }}
+
+      <p class="muted mt-sm" style="font-size:.82rem">
+        Vigente actualmente: <strong>{{ cfg_seguridad.max_intentos_fallidos }} intentos</strong> / <strong>{{ cfg_seguridad.minutos_bloqueo }} min</strong>.
+        {% if cfg_seguridad.actualizado_por %}
+          <br>Último cambio por <strong>{{ cfg_seguridad.actualizado_por.username }}</strong> ({{ cfg_seguridad.actualizado_en|date:"d/m/Y H:i" }}).
+        {% endif %}
+      </p>
+      <button class="btn dark mt-md" type="submit" style="inline-size:100%">Guardar política de intentos</button>
+    </form>
+  </div>
 </div>
 {% endblock %}
 

@@ -3,8 +3,10 @@ import logging
 import secrets
 from datetime import timedelta
 from django.contrib import messages
-from django.db.models import Avg, Count, Max, Min, ProtectedError, Q
+from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
+from django.core.validators import validate_email
+from django.db.models import Avg, Count, Max, Min, ProtectedError, Q
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -13,9 +15,9 @@ from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_POST
 
 from cuentas.decorators import rol_requerido
-from cuentas.models import Rol, Usuario
+from cuentas.models import ConfiguracionSeguridad, Rol, Usuario
 from .auditoria import registrar_auditoria
-from .forms import LoteForm, ObservacionForm, RecetaForm, TokenForm, UsuarioForm
+from .forms import ConfigSeguridadForm, LoteForm, ObservacionForm, RecetaForm, TokenForm, UsuarioForm
 from .models import Alarma, EstadoInspeccion, Lote, Receta, RegistroAuditoria, RegistroInspeccion, TokenApi, Turno
 
 log = logging.getLogger("aza.seguridad")
@@ -142,6 +144,19 @@ def _rendimiento_operadores(qs):
             })
     filas.sort(key=lambda x: (-x["total"], x["username"]))
     return filas
+
+
+def _chart_eficiencia_operadores(rend_ops):
+    """Prepara series JSON para el gráfico comparativo de eficiencia de usuarios (Chart.js)."""
+    return {
+        "labels": [op["nombre"] for op in rend_ops],
+        "usernames": [op["username"] for op in rend_ops],
+        "tasa": [op["tasa"] for op in rend_ops],
+        "aprobados": [op["aprobados"] for op in rend_ops],
+        "rechazados": [op["rechazados"] for op in rend_ops],
+        "total": [op["total"] for op in rend_ops],
+        "con_datos": any(op["total"] > 0 for op in rend_ops),
+    }
 
 
 # ---------------------------------------------------------------- Operador
@@ -303,6 +318,7 @@ def sup_dashboard(request):                                              # CU06
         filas = qs.values(campo).annotate(n=Count("id")).order_by(campo)
         return [(x[campo] or vacio, x["n"]) for x in filas]
 
+    rend_ops = _rendimiento_operadores(qs)
     return render(request, "supervisor/dashboard.html", {
         "total": total, "aprobados": aprobados, "rechazados": rechazados, "error": error, "f": f,
         "tasa_ap": round(aprobados * 100 / total, 1) if total else 0,
@@ -311,7 +327,8 @@ def sup_dashboard(request):                                              # CU06
         # Consulta sobre el dato semiestructurado (metricas.json de cada ráfaga): confianza del ángulo
         "por_confianza": agrupar("metricas__angle_confidence", "Sin métricas"),
         "rendimiento_turnos": _rendimiento_turnos(qs),
-        "rendimiento_operadores": _rendimiento_operadores(qs),
+        "rendimiento_operadores": rend_ops,
+        "chart_operadores": _chart_eficiencia_operadores(rend_ops),
         "recetas": Receta.objects.all(), "estados": _estados(),
         "turnos": Turno.objects.order_by("id"), "operadores": Usuario.objects.filter(rol__nombre=OP).order_by("username")})
 
@@ -456,6 +473,7 @@ def sup_informe_gestion(request):                                        # Infor
         "ang_max": round(ang["maximo"], 2) if ang["maximo"] is not None else None,
         "rendimiento_turnos": turnos,
         "rendimiento_operadores": operadores,
+        "chart_operadores": _chart_eficiencia_operadores(operadores),
         "por_receta": por_receta,
         "lotes_periodo": lotes_periodo,
         "alarmas_criticas_total": alarmas_criticas_total,
@@ -501,6 +519,7 @@ def _resumen_admin():
     qs_7d = RegistroInspeccion.objects.filter(fecha__date__gte=hace_7d)
     tot_hoy, ap_hoy = qs_hoy.count(), qs_hoy.filter(estado__nombre=RegistroInspeccion.APROBADO).count()
     tot_7d, ap_7d = qs_7d.count(), qs_7d.filter(estado__nombre=RegistroInspeccion.APROBADO).count()
+    cfg = ConfiguracionSeguridad.actual()
     return {
         "insp_hoy": tot_hoy,
         "tasa_hoy": round(ap_hoy * 100 / tot_hoy, 1) if tot_hoy else 0,
@@ -511,7 +530,8 @@ def _resumen_admin():
         "tokens_activos": TokenApi.objects.filter(activo=True).count(),
         "alarmas_criticas": Alarma.de_proceso().filter(nivel=Alarma.CRITICA, fecha__date__gte=hace_7d).count(),
         "cuentas_bloqueadas": sum(1 for u in Usuario.objects.filter(bloqueado_hasta__gt=timezone.now())),
-        "solicitudes_pendientes": Alarma.objects.filter(tipo=Alarma.RECUPERACION, atendida=False).count(),
+        "max_intentos_fallidos": cfg.max_intentos_fallidos,
+        "minutos_bloqueo": cfg.minutos_bloqueo,
         "acciones_hoy": RegistroAuditoria.objects.filter(fecha__date=hoy).count(),
     }
 
@@ -540,13 +560,15 @@ def adm_panel(request):
     lotes_en_curso = Lote.objects.filter(fecha_fin__isnull=True).select_related(
         "receta", "operador_inicio", "operador_activo"
     ).annotate(n_insp=Count("inspecciones")).order_by("-fecha_inicio")
+    rend_ops = _rendimiento_operadores(qs_7d)
 
     return render(request, "admin/panel.html", {
         "resumen": _resumen_admin(),
         "lotes_en_curso": lotes_en_curso,
         "rendimiento_turnos": _rendimiento_turnos(qs_7d),
-        "rendimiento_operadores": _rendimiento_operadores(qs_7d)[:6],
-        "alarmas_recientes": Alarma.objects.select_related("lote", "registro", "usuario")[:8],
+        "rendimiento_operadores": rend_ops[:6],
+        "chart_operadores": _chart_eficiencia_operadores(rend_ops),
+        "alarmas_recientes": Alarma.de_proceso().select_related("lote", "registro", "usuario")[:8],
         "page": page,
         "modulos": modulos,
         "f": {"usuario": f_usuario, "modulo": f_modulo, "desde": f_desde or "", "hasta": f_hasta or ""},
@@ -555,21 +577,61 @@ def adm_panel(request):
 
 @rol_requerido(ADM)
 def adm_usuarios(request):                                               # CU10
-    form, temporal = UsuarioForm(request.POST or None), None
-    if request.method == "POST" and request.POST.get("accion") == "crear" and form.is_valid():
+    cfg = ConfiguracionSeguridad.actual()
+    accion = request.POST.get("accion") if request.method == "POST" else None
+    form = UsuarioForm(request.POST if accion == "crear" else None)
+    seg_form = ConfigSeguridadForm(request.POST if accion == "seguridad" else None, instance=cfg)
+    temporal = None
+
+    if request.method == "POST" and accion == "crear" and form.is_valid():
         temporal = "Tmp" + secrets.token_urlsafe(8) + "9a"
-        u = Usuario(username=form.cleaned_data["username"], nombre_completo=form.cleaned_data["nombre_completo"],
-                    rol=form.cleaned_data["rol"], cambio_obligatorio=True)
+        u = Usuario(
+            username=form.cleaned_data["username"],
+            nombre_completo=form.cleaned_data["nombre_completo"],
+            email=form.cleaned_data["email"],
+            rol=form.cleaned_data["rol"],
+            cambio_obligatorio=True,
+        )
         u.set_password(temporal)
         u.save()
         log.info("admin %s creó el usuario %s (rol %s)", request.user.username, u.username, u.rol_nombre)
-        registrar_auditoria("Usuarios", "Creación de usuario",
-                            f"Creó cuenta '{u.username}' ({u.nombre_completo}) con rol {u.rol_nombre}", request=request)
+        registrar_auditoria(
+            "Usuarios",
+            "Creación de usuario",
+            f"Creó cuenta '{u.username}' ({u.nombre_completo}, {u.email}) con rol {u.rol_nombre}",
+            request=request,
+        )
         form = UsuarioForm()                                             # contraseña temporal se muestra una sola vez
+    elif request.method == "POST" and accion == "seguridad" and seg_form.is_valid():
+        antes_int, antes_min = cfg.max_intentos_fallidos, cfg.minutos_bloqueo
+        cfg = seg_form.save(commit=False)
+        cfg.actualizado_por = request.user
+        cfg.save()
+        log.info(
+            "admin %s actualizó política de bloqueo: %s intentos / %s min",
+            request.user.username, cfg.max_intentos_fallidos, cfg.minutos_bloqueo,
+        )
+        registrar_auditoria(
+            "Seguridad",
+            "Política de bloqueo actualizada",
+            f"Intentos fallidos: {antes_int} → {cfg.max_intentos_fallidos} · Bloqueo: {antes_min} → {cfg.minutos_bloqueo} min",
+            request=request,
+        )
+        messages.success(
+            request,
+            f"Política de bloqueo actualizada: máximo {cfg.max_intentos_fallidos} intentos fallidos ({cfg.minutos_bloqueo} min de bloqueo).",
+        )
+        return redirect("adm_usuarios")
+
     return render(request, "admin/usuarios.html", {
-        "form": form, "temporal": temporal, "usuarios": Usuario.objects.select_related("rol").order_by("username"),
-        "roles": Rol.objects.all(), "resumen": _resumen_admin(),
-        "solicitudes": Alarma.objects.filter(tipo=Alarma.RECUPERACION, atendida=False).select_related("usuario")})
+        "form": form,
+        "seg_form": seg_form,
+        "cfg_seguridad": cfg,
+        "temporal": temporal,
+        "usuarios": Usuario.objects.select_related("rol").order_by("username"),
+        "roles": Rol.objects.all(),
+        "resumen": _resumen_admin(),
+    })
 
 
 @rol_requerido(ADM)
@@ -596,12 +658,27 @@ def adm_usuario_accion(request, pk):
         log.info("admin %s cambió el rol de %s a %s", request.user.username, u.username, u.rol_nombre)
         registrar_auditoria("Usuarios", "Cambio de rol",
                             f"Cambió rol de '{u.username}': {rol_ant} → {u.rol_nombre}", request=request)
-    elif accion == "reset":                                              # CU17: atiende también la solicitud CU16
+    elif accion == "email":
+        nuevo_email = request.POST.get("email", "").strip().lower()[:254]
+        try:
+            validate_email(nuevo_email)
+        except ValidationError:
+            messages.error(request, "Ingresa un correo electrónico válido.")
+            return redirect("adm_usuarios")
+        if Usuario.objects.filter(email__iexact=nuevo_email).exclude(pk=u.pk).exists():
+            messages.error(request, "Ese correo electrónico ya pertenece a otra cuenta.")
+            return redirect("adm_usuarios")
+        ant = u.email or "sin correo"
+        u.email = nuevo_email
+        u.save(update_fields=["email"])
+        registrar_auditoria("Usuarios", "Actualización de correo",
+                            f"Actualizó correo de '{u.username}': {ant} → {nuevo_email}", request=request)
+        messages.success(request, f"Correo de {u.username} actualizado a {nuevo_email}.")
+    elif accion == "reset":
         temporal = "Tmp" + secrets.token_urlsafe(8) + "9a"
         u.set_password(temporal)
         u.cambio_obligatorio, u.intentos_fallidos, u.bloqueado_hasta = True, 0, None
         u.save()
-        Alarma.objects.filter(tipo=Alarma.RECUPERACION, usuario=u, atendida=False).update(atendida=True)
         log.info("admin %s restableció la contraseña de %s", request.user.username, u.username)
         registrar_auditoria("Usuarios", "Restablecimiento de contraseña",
                             f"Emitió clave temporal para '{u.username}'", request=request)

@@ -1,0 +1,126 @@
+{% load static %}
+<section class="card" aria-labelledby="chart-ef-h">
+  <div class="card-header" style="flex-wrap:wrap;gap:8px">
+    <div>
+      <h2 id="chart-ef-h">{{ chart_titulo|default:"Comparación de eficiencia por usuario" }}</h2>
+      <div class="muted" style="font-size:.82rem">Tasa de conformidad angular (%) y volumen de rollos aprobados vs. rechazados por operador</div>
+    </div>
+    {% if chart_operadores.labels %}
+    <div class="no-print" style="display:flex;gap:6px;flex-wrap:wrap" role="group" aria-label="Modo de visualización del gráfico">
+      <button type="button" class="btn sm js-ef-mode" data-mode="tasa">Eficiencia (%)</button>
+      <button type="button" class="btn sec sm js-ef-mode" data-mode="volumen">Aprobados vs. Rechazados</button>
+    </div>
+    {% endif %}
+  </div>
+  {% if chart_operadores.labels and chart_operadores.con_datos %}
+    <div style="position:relative;min-height:240px">
+      <canvas id="chart-eficiencia-ops" height="95" aria-label="Gráfico comparativo de eficiencia de usuarios" role="img"></canvas>
+    </div>
+  {% else %}
+    <div class="muted" style="padding:18px 0;text-align:center">No hay mediciones asociadas a operadores en el rango seleccionado para graficar su eficiencia.</div>
+  {% endif %}
+</section>
+{{ chart_operadores|json_script:"datos-eficiencia-ops" }}
+<script src="{% static 'vendor/chart.umd.min.js' %}"></script>
+<script>
+(function(){
+  const canvas = document.getElementById('chart-eficiencia-ops');
+  const raw = document.getElementById('datos-eficiencia-ops');
+  if (!canvas || !raw || !window.Chart) return;
+  const d = JSON.parse(raw.textContent);
+  if (!d.labels || !d.labels.length || !d.con_datos) return;
+
+  let currentChart = null;
+
+  function colorTasa(t, tot) {
+    if (!tot) return '#94a3b8';
+    if (t >= 90) return '#059669';
+    if (t >= 75) return '#d97706';
+    return '#c8102e';
+  }
+
+  function renderChart(mode) {
+    if (currentChart) currentChart.destroy();
+    const isTasa = mode !== 'volumen';
+    const datasets = isTasa
+      ? [{
+          label: 'Eficiencia / Conformidad (%)',
+          data: d.tasa,
+          backgroundColor: d.tasa.map(function(t, i) { return colorTasa(t, d.total[i]); }),
+          borderRadius: 6,
+          maxBarThickness: 54
+        }]
+      : [
+          {
+            label: 'Rollos aprobados',
+            data: d.aprobados,
+            backgroundColor: '#059669',
+            borderRadius: 5,
+            maxBarThickness: 38
+          },
+          {
+            label: 'Rollos rechazados',
+            data: d.rechazados,
+            backgroundColor: '#c8102e',
+            borderRadius: 5,
+            maxBarThickness: 38
+          }
+        ];
+
+    currentChart = new Chart(canvas, {
+      type: 'bar',
+      data: { labels: d.labels, datasets: datasets },
+      options: {
+        responsive: true,
+        animation: false,
+        plugins: {
+          legend: { display: !isTasa, labels: { font: { family: 'monospace', size: 12 } } },
+          tooltip: {
+            callbacks: {
+              label: function(ctx) {
+                const i = ctx.dataIndex;
+                if (isTasa) {
+                  return `Eficiencia: ${d.tasa[i]}% (${d.aprobados[i]} aprob. / ${d.rechazados[i]} rech. · Total: ${d.total[i]})`;
+                }
+                return `${ctx.dataset.label}: ${ctx.parsed.y} rollos`;
+              },
+              afterBody: function(items) {
+                if (!items.length || isTasa) return '';
+                const i = items[0].dataIndex;
+                return `Conformidad: ${d.tasa[i]}% · Usuario: ${d.usernames[i]}`;
+              }
+            }
+          }
+        },
+        scales: {
+          y: {
+            beginAtZero: true,
+            max: isTasa ? 100 : undefined,
+            title: {
+              display: true,
+              text: isTasa ? 'Conformidad (%)' : 'Cantidad de rollos',
+              font: { weight: 'bold' }
+            },
+            ticks: isTasa ? { callback: function(v) { return v + '%'; } } : { precision: 0 },
+            grid: { color: '#e2e8f0' }
+          },
+          x: { grid: { display: false } }
+        }
+      }
+    });
+
+    document.querySelectorAll('.js-ef-mode').forEach(function(btn) {
+      const active = btn.getAttribute('data-mode') === (isTasa ? 'tasa' : 'volumen');
+      btn.classList.toggle('sec', !active);
+    });
+  }
+
+  document.querySelectorAll('.js-ef-mode').forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      renderChart(btn.getAttribute('data-mode'));
+    });
+  });
+
+  renderChart('tasa');
+})();
+</script>

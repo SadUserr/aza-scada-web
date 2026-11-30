@@ -2,24 +2,32 @@ import logging
 from datetime import timedelta
 from django.conf import settings
 from django.core.cache import cache
+from django.core.mail import send_mail
 from django.contrib import messages
 from django.contrib.auth import login, logout, update_session_auth_hash
 from django.contrib.auth.decorators import login_required
+from django.contrib.auth.tokens import default_token_generator
 from django.shortcuts import redirect, render
+from django.urls import reverse
 from django.utils import timezone
+from django.utils.encoding import force_bytes, force_str
+from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from django.views.decorators.http import require_http_methods
 
-from .models import Usuario
+from .models import ConfiguracionSeguridad, Usuario
 from .politica import validar_politica
-from trazabilidad.auditoria import registrar_auditoria
+from trazabilidad.auditoria import client_ip, registrar_auditoria
 
 log = logging.getLogger("aza.seguridad")
-MSG_RECUPERACION = ("Si la cuenta existe y está activa, el administrador recibirá tu solicitud y te entregará "
-                    "una contraseña temporal.")
+MSG_RECUPERACION = (
+    "Si el correo ingresado corresponde a una cuenta activa, enviamos un enlace de recuperación "
+    "válido por 30 minutos. Revisa tu bandeja de entrada o correo no deseado."
+)
 
 
 def _ip(request):
-    return request.META.get("REMOTE_ADDR", "?")
+    return client_ip(request) or request.META.get("REMOTE_ADDR", "?")
+
 
 MSG_GENERICO = "Usuario o contraseña incorrectos. Verifica tus datos e intenta nuevamente."
 HOME = {"Operador": "op_inspeccion", "Supervisor": "sup_dashboard", "Administrador": "adm_usuarios"}
@@ -51,14 +59,19 @@ def login_view(request):
             Usuario().set_password(password)                               # iguala tiempos (anti-enumeración)
         if not ok:                                                         # A1: mensaje genérico
             if user:
+                cfg = ConfiguracionSeguridad.actual()
                 user.intentos_fallidos += 1
-                if user.intentos_fallidos >= settings.MAX_INTENTOS_FALLIDOS:
-                    user.bloqueado_hasta = timezone.now() + timedelta(minutes=settings.MINUTOS_BLOQUEO)
+                if user.intentos_fallidos >= cfg.max_intentos_fallidos:
+                    user.bloqueado_hasta = timezone.now() + timedelta(minutes=cfg.minutos_bloqueo)
                     user.intentos_fallidos = 0
-                    log.warning("cuenta %s bloqueada %s min por intentos fallidos", username, settings.MINUTOS_BLOQUEO)
-                    registrar_auditoria("Autenticación", "Bloqueo por intentos fallidos",
-                                        f"Cuenta '{username}' bloqueada {settings.MINUTOS_BLOQUEO} min",
-                                        request=request, usuario=user, usuario_nombre=user.username)
+                    log.warning("cuenta %s bloqueada %s min tras %s intentos fallidos",
+                                username, cfg.minutos_bloqueo, cfg.max_intentos_fallidos)
+                    registrar_auditoria(
+                        "Autenticación",
+                        "Bloqueo por intentos fallidos",
+                        f"Cuenta '{username}' bloqueada {cfg.minutos_bloqueo} min (límite: {cfg.max_intentos_fallidos} intentos)",
+                        request=request, usuario=user, usuario_nombre=user.username,
+                    )
                 user.save(update_fields=["intentos_fallidos", "bloqueado_hasta"])
             log.warning("login fallido para '%s' desde %s", username[:100], _ip(request))   # nunca la contraseña
             registrar_auditoria("Autenticación", "Intento de ingreso fallido",
@@ -86,25 +99,92 @@ def login_view(request):
 
 @require_http_methods(["GET", "POST"])
 def recuperar(request):
-    """CU16 – Recuperar contraseña. Mensaje siempre igual (no revela qué cuentas existen); la solicitud queda
-    registrada como alarma visible solo para el Administrador, que asigna una contraseña temporal (CU17)."""
-    from trazabilidad.models import Alarma                                 # import local: evita ciclo entre apps
+    """CU16 – Recuperación de contraseña autogestionada vía correo electrónico.
+    Respuesta siempre idéntica (anti-enumeración) y enlace firmado de un solo uso (30 min)."""
     ctx = {}
     if request.method == "POST":
-        username = request.POST.get("username", "").strip()[:150]
+        email = request.POST.get("email", "").strip().lower()[:254]
         clave = f"recuperar-{_ip(request)}"
         cache.add(clave, 0, 3600)
-        if cache.incr(clave) <= 5 and username:                            # máx. 5 solicitudes por hora y origen
-            u = Usuario.objects.filter(username=username, is_active=True).first()
-            if u and not Alarma.objects.filter(tipo=Alarma.RECUPERACION, usuario=u, atendida=False).exists():
-                Alarma.objects.create(nivel=Alarma.INFORMATIVA, tipo=Alarma.RECUPERACION, usuario=u,
-                                      descripcion=f"Solicitud de recuperación de contraseña de {u.username}")
-                log.info("solicitud de recuperación registrada para %s", u.username)
-                registrar_auditoria("Autenticación", "Solicitud de recuperación",
-                                    f"Usuario '{u.username}' solicitó contraseña temporal",
-                                    request=request, usuario=u)
+        if cache.incr(clave) <= 5 and email and "@" in email:              # máx. 5 envíos por hora y origen
+            u = Usuario.objects.filter(email__iexact=email, is_active=True).first()
+            if u:
+                uidb64 = urlsafe_base64_encode(force_bytes(u.pk))
+                token = default_token_generator.make_token(u)
+                enlace = request.build_absolute_uri(
+                    reverse("recuperar_confirmar", kwargs={"uidb64": uidb64, "token": token})
+                )
+                cuerpo = (
+                    f"Hola {u.nombre_completo or u.username},\n\n"
+                    "Recibimos una solicitud para restablecer la contraseña de tu cuenta en el "
+                    "Sistema SCADA de Trazabilidad Aceros AZA (Planta Renca).\n\n"
+                    f"Ingresa al siguiente enlace de un solo uso (válido por 30 minutos):\n{enlace}\n\n"
+                    "Si no solicitaste este cambio, puedes ignorar este correo de forma segura.\n"
+                )
+                try:
+                    send_mail(
+                        subject="Recuperación de contraseña · Sistema SCADA Aceros AZA",
+                        message=cuerpo,
+                        from_email=settings.DEFAULT_FROM_EMAIL,
+                        recipient_list=[u.email],
+                        fail_silently=False,
+                    )
+                    log.info("enlace de recuperación enviado por correo para %s", u.username)
+                    registrar_auditoria(
+                        "Autenticación",
+                        "Envío de recuperación por correo",
+                        f"Se envió enlace temporal de recuperación al correo registrado de '{u.username}'",
+                        request=request,
+                        usuario=u,
+                    )
+                except Exception as exc:
+                    log.error("error enviando correo de recuperación para %s: %s", u.username, exc)
         ctx["enviado"] = MSG_RECUPERACION
     return render(request, "recuperar.html", ctx)
+
+
+@require_http_methods(["GET", "POST"])
+def recuperar_confirmar(request, uidb64, token):
+    """Confirma el enlace firmado enviado por correo y aplica política de complejidad."""
+    user = None
+    try:
+        uid = force_str(urlsafe_base64_decode(uidb64))
+        cand = Usuario.objects.filter(pk=uid, is_active=True).first()
+        if cand and default_token_generator.check_token(cand, token):
+            user = cand
+    except (TypeError, ValueError, OverflowError):
+        user = None
+
+    if not user:
+        return render(request, "recuperar_confirmar.html", {"enlace_invalido": True}, status=400)
+
+    ctx = {"cuenta": user}
+    if request.method == "POST":
+        nueva = request.POST.get("nueva", "")
+        conf = request.POST.get("confirmacion", "")
+        if nueva != conf:
+            ctx["error"] = "La confirmación no coincide con la nueva contraseña."
+        else:
+            fallos = validar_politica(nueva)
+            if fallos:
+                ctx["fallos"] = fallos
+            else:
+                user.set_password(nueva)
+                user.cambio_obligatorio = False
+                user.intentos_fallidos = 0
+                user.bloqueado_hasta = None
+                user.save(update_fields=["password", "cambio_obligatorio", "intentos_fallidos", "bloqueado_hasta"])
+                log.info("contraseña restablecida vía correo por %s desde %s", user.username, _ip(request))
+                registrar_auditoria(
+                    "Autenticación",
+                    "Contraseña restablecida por correo",
+                    f"Cuenta '{user.username}' completó recuperación vía enlace de correo",
+                    request=request,
+                    usuario=user,
+                )
+                messages.success(request, "Contraseña restablecida correctamente. Ya puedes iniciar sesión.")
+                return redirect("login")
+    return render(request, "recuperar_confirmar.html", ctx)
 
 
 @require_http_methods(["POST", "GET"])

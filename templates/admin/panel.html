@@ -39,7 +39,7 @@
       <span class="tag {% if resumen.alarmas_criticas %}bad{% else %}ok{% endif %}">ALERTA</span>
     </div>
     <div class="kpi" style="color:{% if resumen.alarmas_criticas %}var(--bad-ink){% else %}var(--ok-ink){% endif %}">{{ resumen.alarmas_criticas }}</div>
-    <div class="kpi-sub">Solicitudes clave pendientes: {{ resumen.solicitudes_pendientes }}</div>
+    <div class="kpi-sub">Límite login: {{ resumen.max_intentos_fallidos }} intentos ({{ resumen.minutos_bloqueo }} min)</div>
   </article>
 
   <article class="kpi-tile">
@@ -121,6 +121,8 @@
     </div>
   </section>
 </div>
+
+{% include "_chart_eficiencia.html" with chart_titulo="Comparación de eficiencia de usuarios (últimos 7 días)" %}
 
 <section class="card" aria-labelledby="audit-title">
   <div class="card-header">

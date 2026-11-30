@@ -1,16 +1,18 @@
 """Plan de pruebas del informe (apartado 9). Cada prueba lleva el ID del caso de prueba (PU, PI, PS, PF)
 para que el resultado de `python manage.py test -v 2` se pueda trasladar directo a las tablas 42 a 45."""
 import json
+import re
 from datetime import datetime, time, timedelta
 
 from django.conf import settings
+from django.core import mail
 from django.core.cache import cache
 from django.db import IntegrityError
 from django.db.models import ProtectedError
 from django.test import Client, TestCase
 from django.utils import timezone
 
-from cuentas.models import Rol, Usuario
+from cuentas.models import ConfiguracionSeguridad, Rol, Usuario
 from cuentas.politica import validar_politica
 from .forms import LoteForm, UsuarioForm
 from .models import Alarma, EstadoInspeccion, Lote, Observacion, Receta, RegistroAuditoria, RegistroInspeccion, TokenApi, Turno
@@ -19,9 +21,15 @@ from .services import evaluar_estado, validar_datos
 CLAVE = "Clave#Segura2026"
 
 
-def mk_user(username, rol, pwd=CLAVE, cambio=False):
+def mk_user(username, rol, pwd=CLAVE, cambio=False, email=None):
     r, _ = Rol.objects.get_or_create(nombre=rol)
-    u = Usuario(username=username, nombre_completo=username.title(), rol=r, cambio_obligatorio=cambio)
+    u = Usuario(
+        username=username,
+        nombre_completo=username.title(),
+        email=email if email is not None else f"{username}@aza.local",
+        rol=r,
+        cambio_obligatorio=cambio,
+    )
     u.set_password(pwd)
     u.save()
     return u
@@ -295,17 +303,45 @@ class PruebasIntegracion(Base):
         self.assertEqual(r.json(), {"error": "angulo: campo obligatorio"})
 
     def test_PI26_recuperacion_usuario_inexistente(self):
-        r = Client().post("/recuperar/", {"username": "noexiste"})
-        self.assertContains(r, "Si la cuenta existe")
+        mail.outbox.clear()
+        r = Client().post("/recuperar/", {"email": "noexiste@aza.local"})
+        self.assertContains(r, "Si el correo ingresado corresponde a una cuenta activa")
+        self.assertEqual(len(mail.outbox), 0)
         self.assertFalse(Alarma.objects.filter(tipo=Alarma.RECUPERACION).exists())
 
-    def test_PI27_recuperacion_usuario_valido(self):
-        r = Client().post("/recuperar/", {"username": "op"})
-        self.assertContains(r, "Si la cuenta existe")
-        self.assertTrue(Alarma.objects.filter(tipo=Alarma.RECUPERACION, usuario=self.op, atendida=False).exists())
-        self.assertContains(login("adm").get("/administracion/usuarios/"), "Solicitudes de recuperación")
-        r_op = login("op").get("/operador/alarmas/")                     # el Operador no ve estas solicitudes
-        self.assertFalse(any(a.tipo == Alarma.RECUPERACION for a in r_op.context["alarmas"]))
+    def test_PI27_recuperacion_usuario_valido_via_correo(self):
+        mail.outbox.clear()
+        self.op.intentos_fallidos = 2
+        self.op.bloqueado_hasta = timezone.now() + timedelta(minutes=10)
+        self.op.save(update_fields=["intentos_fallidos", "bloqueado_hasta"])
+
+        r = Client().post("/recuperar/", {"email": "op@aza.local"})
+        self.assertContains(r, "Si el correo ingresado corresponde a una cuenta activa")
+        # Ya NO se envía solicitud al Administrador
+        self.assertFalse(Alarma.objects.filter(tipo=Alarma.RECUPERACION).exists())
+        self.assertNotContains(login("adm").get("/administracion/usuarios/"), "Solicitudes de recuperación")
+        # Sí se envía correo con enlace firmado de un solo uso
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, ["op@aza.local"])
+        m = re.search(r"(/recuperar/confirmar/[^\s]+)", mail.outbox[0].body)
+        self.assertIsNotNone(m)
+        url_reset = m.group(1)
+
+        c = Client()
+        self.assertEqual(c.get(url_reset).status_code, 200)
+        # Rechaza contraseña débil
+        r_weak = c.post(url_reset, {"nueva": "debil", "confirmacion": "debil"})
+        self.assertContains(r_weak, "Requisitos incumplidos")
+        # Acepta contraseña conforme a política y desbloquea la cuenta
+        nueva = "Recuperada#AZA2026"
+        r_ok = c.post(url_reset, {"nueva": nueva, "confirmacion": nueva})
+        self.assertRedirects(r_ok, "/login/", fetch_redirect_response=False)
+        self.op.refresh_from_db()
+        self.assertTrue(self.op.check_password(nueva))
+        self.assertFalse(self.op.bloqueado)
+        self.assertEqual(self.op.intentos_fallidos, 0)
+        # Reutilizar el enlace ya consumido falla (400)
+        self.assertEqual(c.get(url_reset).status_code, 400)
 
     def test_PI28_administrador_cambia_rol(self):
         sup = Rol.objects.get(nombre="Supervisor")
@@ -566,3 +602,61 @@ class PruebasFuncionales(Base):
     def test_PF07_cierre_de_sesion_por_inactividad(self):
         self.assertEqual(settings.SESSION_COOKIE_AGE, 30 * 60)
         self.assertTrue(settings.SESSION_SAVE_EVERY_REQUEST)    # el plazo se renueva con cada actividad
+
+    def test_PI43_admin_modifica_limite_intentos_fallidos(self):
+        adm = login("adm")
+        # Rechaza valores fuera de rango seguro (ej. 1 intento)
+        r_bad = adm.post("/administracion/usuarios/", {"accion": "seguridad", "max_intentos_fallidos": 1, "minutos_bloqueo": 15})
+        self.assertEqual(r_bad.status_code, 200)
+        self.assertEqual(ConfiguracionSeguridad.actual().max_intentos_fallidos, 5)
+        # Actualiza límite a 3 intentos y 20 min de bloqueo
+        r_ok = adm.post("/administracion/usuarios/", {"accion": "seguridad", "max_intentos_fallidos": 3, "minutos_bloqueo": 20})
+        self.assertRedirects(r_ok, "/administracion/usuarios/", fetch_redirect_response=False)
+        cfg = ConfiguracionSeguridad.actual()
+        self.assertEqual((cfg.max_intentos_fallidos, cfg.minutos_bloqueo, cfg.actualizado_por), (3, 20, self.adm))
+        self.assertTrue(RegistroAuditoria.objects.filter(modulo="Seguridad", accion="Política de bloqueo actualizada").exists())
+        # Verifica que el bloqueo ahora se dispara al 3.er intento fallido
+        c = Client()
+        for _ in range(3):
+            c.post("/login/", {"username": "op", "password": "incorrecta"})
+        self.op.refresh_from_db()
+        self.assertTrue(self.op.bloqueado)
+
+    def test_PI44_admin_crea_y_actualiza_correo_usuario(self):
+        adm = login("adm")
+        rol_op = Rol.objects.get(nombre="Operador")
+        r = adm.post("/administracion/usuarios/", {
+            "accion": "crear",
+            "nombre_completo": "Operador Nuevo",
+            "username": "op_correo",
+            "email": "op_correo@aza.cl",
+            "rol": rol_op.pk,
+        })
+        self.assertEqual(r.status_code, 200)
+        nuevo = Usuario.objects.get(username="op_correo")
+        self.assertEqual(nuevo.email, "op_correo@aza.cl")
+        # Actualizar correo inline
+        adm.post(f"/administracion/usuarios/{nuevo.pk}/", {"accion": "email", "email": "nuevo_mail@aza.cl"})
+        nuevo.refresh_from_db()
+        self.assertEqual(nuevo.email, "nuevo_mail@aza.cl")
+
+    def test_PI45_grafico_eficiencia_usuarios(self):
+        op2 = mk_user("op2", "Operador")
+        mk_registro(self.lote, "EF1", 12.5, "Aprobado", operador=self.op)
+        mk_registro(self.lote, "EF2", 12.6, "Aprobado", operador=self.op)
+        mk_registro(self.lote, "EF3", 12.4, "Aprobado", operador=op2)
+        mk_registro(self.lote, "EF4", 14.5, "Rechazado", operador=op2)
+
+        r_sup = login("sup").get("/supervisor/")
+        self.assertContains(r_sup, 'id="chart-eficiencia-ops"')
+        ch = r_sup.context["chart_operadores"]
+        self.assertTrue(ch["con_datos"])
+        tasas = dict(zip(ch["usernames"], ch["tasa"]))
+        self.assertEqual(tasas["op"], 100.0)
+        self.assertEqual(tasas["op2"], 50.0)
+
+        r_inf = login("sup").get("/supervisor/informe/")
+        self.assertContains(r_inf, 'id="chart-eficiencia-ops"')
+
+        r_adm = login("adm").get("/administracion/panel/")
+        self.assertContains(r_adm, 'id="chart-eficiencia-ops"')
