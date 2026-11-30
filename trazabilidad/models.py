@@ -23,7 +23,7 @@ class Receta(models.Model):
     class Meta:
         constraints = [
             models.CheckConstraint(condition=Q(espesor_mm__gt=0), name="ck_receta_espesor"),
-            models.CheckConstraint(condition=Q(min_tol__gte=0, max_tol__lte=180, min_tol__lt=models.F("max_tol")),
+            models.CheckConstraint(condition=Q(min_tol__gte=0, max_tol__lte=360, min_tol__lt=models.F("max_tol")),
                                    name="ck_receta_tolerancias"),
         ]
 
@@ -35,8 +35,8 @@ class Receta(models.Model):
             raise ValidationError("El espesor debe ser mayor que 0 mm.")
         if self.min_tol is None or self.max_tol is None:
             return
-        if not (0 <= self.min_tol <= 180 and 0 <= self.max_tol <= 180):
-            raise ValidationError("Las tolerancias deben estar entre 0° y 180°.")
+        if not (0 <= self.min_tol <= 360 and 0 <= self.max_tol <= 360):
+            raise ValidationError("Las tolerancias deben estar entre 0° y 360°.")
         if self.min_tol >= self.max_tol:
             raise ValidationError("La tolerancia mínima debe ser menor que la máxima.")
 
@@ -135,7 +135,7 @@ class RegistroInspeccion(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["lote", "id_batch"], name="uq_inspeccion_lote_batch"),
-            models.CheckConstraint(condition=Q(angulo__gte=0, angulo__lte=180), name="ck_angulo_0_180"),
+            models.CheckConstraint(condition=Q(angulo__gte=0, angulo__lte=360), name="ck_angulo_0_360"),
         ]
         indexes = [
             models.Index(fields=["fecha"], name="idx_inspeccion_fecha"),
@@ -152,6 +152,42 @@ class RegistroInspeccion(models.Model):
     def estado_nombre(self):
         return self.estado.nombre if self.estado_id else ""
 
+    def guia_operativa(self):
+        """Recomendación operativa para el siguiente batch (Adelantar / Mantener / Retrasar)."""
+        if self.limite_min is None or self.limite_max is None:
+            return {
+                "accion": "SIN RECETA",
+                "icono": "◌",
+                "clase": "info",
+                "delta": None,
+                "detalle": "Sin banda de tolerancia asignada para orientar el ajuste.",
+            }
+        if self.angulo < self.limite_min:
+            delta = round(self.limite_min - self.angulo, 2)
+            return {
+                "accion": "ADELANTAR SIGUIENTE BATCH",
+                "icono": "⏩",
+                "clase": "bad",
+                "delta": -delta,
+                "detalle": f"Salida {delta}° bajo el mínimo ({self.limite_min}°). Adelantar el siguiente batch.",
+            }
+        if self.angulo > self.limite_max:
+            delta = round(self.angulo - self.limite_max, 2)
+            return {
+                "accion": "RETRASAR SIGUIENTE BATCH",
+                "icono": "⏪",
+                "clase": "bad",
+                "delta": delta,
+                "detalle": f"Salida {delta}° sobre el máximo ({self.limite_max}°). Retrasar el siguiente batch.",
+            }
+        return {
+            "accion": "MANTENER RITMO",
+            "icono": "✓",
+            "clase": "ok",
+            "delta": 0.0,
+            "detalle": f"Dentro de banda ({self.limite_min}°–{self.limite_max}°). Mantener cadencia actual.",
+        }
+
 
 class Observacion(models.Model):
     """Tabla OBSERVACION (6.2.6)."""
@@ -167,10 +203,11 @@ class Observacion(models.Model):
 
 
 class Alarma(models.Model):
-    """Tabla ALARMA (6.2.7). `solicitud_recuperacion` (CU16) solo la ve el Administrador."""
+    """Tabla ALARMA (6.2.7). Incluye deriva de proceso ante 3 rechazos consecutivos."""
     CRITICA, INFORMATIVA = "critica", "informativa"
     RECUPERACION = "solicitud_recuperacion"
-    TIPOS = ["rechazado", "sin_receta", "dato_invalido", "token_invalido", RECUPERACION]
+    DERIVA = "deriva_proceso"
+    TIPOS = ["rechazado", DERIVA, "sin_receta", "dato_invalido", "token_invalido", RECUPERACION]
     fecha = models.DateTimeField(default=timezone.now)
     nivel = models.CharField(max_length=15, choices=[(CRITICA, "Crítica"), (INFORMATIVA, "Informativa")])
     tipo = models.CharField(max_length=40, choices=[(t, t) for t in TIPOS])

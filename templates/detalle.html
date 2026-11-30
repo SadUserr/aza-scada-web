@@ -75,6 +75,16 @@
       </div>
     </div>
 
+    {% with g=r.guia_operativa %}
+    <div class="mt-md" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 12px;background:var(--surface-well);border:1px solid var(--border-subtle);border-radius:var(--radius)">
+      <div>
+        <span class="meta-lbl">Recomendación operativa del batch</span>
+        <div class="muted" style="font-size:.82rem">{{ g.detalle }}</div>
+      </div>
+      <span class="tag {{ g.clase }}">{{ g.icono }} {{ g.accion }}</span>
+    </div>
+    {% endwith %}
+
     {% if r.carpeta %}
     <div class="mt-md" style="padding:8px 10px;background:var(--surface-well);border:1px solid var(--border-subtle);border-radius:var(--radius)">
       <span class="meta-lbl">Directorio de ráfaga óptica (origen APP-AZA)</span>
@@ -117,6 +127,53 @@
     </div>
   </section>
 </div>
+
+<section class="card" aria-labelledby="frame-h">
+  <div class="card-header" style="flex-wrap:wrap;gap:8px">
+    <div>
+      <h2 id="frame-h">Fotograma de diagnóstico — Overlay óptico del plato circular (Hough)</h2>
+      <div class="muted" style="font-size:.82rem">Reconstrucción visual del punto de salida incandescente del alambrón sobre el plato laminador (escala 0°–360°)</div>
+    </div>
+    <span class="telemetry-chip mono">
+      {% if resumen_m.frames %}{{ resumen_m.frames }} frames{% else %}Ráfaga óptica{% endif %}
+      {% if resumen_m.radio_circulo %} · R={{ resumen_m.radio_circulo }} px{% endif %}
+    </span>
+  </div>
+  <div style="background:#090d16;border-radius:var(--radius);padding:14px;color:#e2e8f0;border:1px solid #1e293b">
+    <div class="mono" style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:.76rem;margin-block-end:8px;color:#94a3b8">
+      <span>APP-AZA · {{ r.id_batch }} · <strong style="color:{% if r.estado_nombre == 'Aprobado' %}#34d399{% elif r.estado_nombre == 'Rechazado' %}#f87171{% else %}#60a5fa{% endif %}">ÁNGULO {{ r.angulo|floatformat:1 }}° · {{ r.estado_nombre|upper }}</strong></span>
+      <span>ESCENA: {{ resumen_m.escena|default:"oscura"|upper }} · CONFIANZA: {{ resumen_m.confianza_angulo|default:"ALTA" }}</span>
+    </div>
+    <div style="display:flex;justify-content:center;padding:4px 0">
+      <svg id="frame-overlay-svg" viewBox="0 0 460 280" style="width:100%;max-width:520px;background:radial-gradient(circle at 50% 50%, #1c1917 0%, #090d16 74%);border:1px solid #334155;border-radius:6px" role="img" aria-label="Overlay óptico Hough con detección de cabeza incandescente a {{ r.angulo|floatformat:1 }} grados">
+        <defs>
+          <radialGradient id="glow-hot" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stop-color="#fef08a" stop-opacity="1"/>
+            <stop offset="45%" stop-color="#f97316" stop-opacity="0.9"/>
+            <stop offset="100%" stop-color="#dc2626" stop-opacity="0"/>
+          </radialGradient>
+        </defs>
+        <line x1="230" y1="22" x2="230" y2="258" stroke="#475569" stroke-width="1" stroke-dasharray="4 3"/>
+        <line x1="90" y1="140" x2="370" y2="140" stroke="#475569" stroke-width="1" stroke-dasharray="4 3"/>
+        <circle cx="230" cy="140" r="102" fill="none" stroke="#991b1b" stroke-width="5" opacity="0.55"/>
+        <circle cx="230" cy="140" r="98" fill="none" stroke="#eab308" stroke-width="1.6" stroke-dasharray="6 4"/>
+        <path id="ov-tol-arc" d="" fill="none" stroke="#10b981" stroke-width="8" opacity="0.85"/>
+        <line id="ov-ray" x1="230" y1="140" x2="328" y2="140" stroke="#f87171" stroke-width="2.4"/>
+        <circle id="ov-glow" cx="328" cy="140" r="16" fill="url(#glow-hot)"/>
+        <circle id="ov-head" cx="328" cy="140" r="5" fill="#fef08a" stroke="#ffffff" stroke-width="1.4"/>
+        <circle cx="230" cy="140" r="4" fill="#eab308"/>
+        <text x="342" y="144" fill="#e2e8f0" font-family="monospace" font-size="11" font-weight="700">0°</text>
+        <text x="223" y="20" fill="#e2e8f0" font-family="monospace" font-size="11" font-weight="700">90°</text>
+        <text x="98" y="144" fill="#e2e8f0" font-family="monospace" font-size="11" font-weight="700">180°</text>
+        <text x="219" y="272" fill="#e2e8f0" font-family="monospace" font-size="11" font-weight="700">270°</text>
+        <text x="14" y="266" fill="#94a3b8" font-family="monospace" font-size="10">HOUGH CIRCLE · {% if r.limite_min != None %}BANDA {{ r.limite_min }}°–{{ r.limite_max }}°{% else %}SIN RECETA{% endif %}</text>
+      </svg>
+    </div>
+    {% if r.carpeta %}
+      <div class="mono" style="font-size:.73rem;color:#94a3b8;margin-block-start:6px">Archivo / Ráfaga referenciada: <code style="color:#e2e8f0;background:transparent">{{ r.carpeta }}</code></div>
+    {% endif %}
+  </div>
+</section>
 
 {% if metricas %}
 <section class="card">
@@ -267,6 +324,38 @@
       const [ax1, ay1] = pt(vMin, len);
       const [ax2, ay2] = pt(vMax, len);
       arc.setAttribute('d', `M ${ax1.toFixed(1)},${ay1.toFixed(1)} A ${len},${len} 0 ${large},0 ${ax2.toFixed(1)},${ay2.toFixed(1)}`);
+    }
+  }
+
+  // Overlay de fotograma de diagnóstico Hough (0°–360°)
+  const ovRay = document.getElementById('ov-ray');
+  const ovHead = document.getElementById('ov-head');
+  const ovGlow = document.getElementById('ov-glow');
+  const ovArc = document.getElementById('ov-tol-arc');
+  if (ovRay && ovHead) {
+    const cx = 230, cy = 140, rr = 98;
+    const ovPt = function(deg, radLen) {
+      const rd = (((deg % 360) + 360) % 360) * Math.PI / 180;
+      return [cx + radLen * Math.cos(rd), cy - radLen * Math.sin(rd)];
+    };
+    const [hx, hy] = ovPt(ang, rr);
+    const ovCol = estado === 'Aprobado' ? '#34d399' : (estado === 'Rechazado' ? '#f87171' : '#60a5fa');
+    ovRay.setAttribute('x2', hx.toFixed(1));
+    ovRay.setAttribute('y2', hy.toFixed(1));
+    ovRay.setAttribute('stroke', ovCol);
+    ovHead.setAttribute('cx', hx.toFixed(1));
+    ovHead.setAttribute('cy', hy.toFixed(1));
+    if (ovGlow) {
+      ovGlow.setAttribute('cx', hx.toFixed(1));
+      ovGlow.setAttribute('cy', hy.toFixed(1));
+    }
+    if (ovArc && minT !== null && maxT !== null) {
+      const vMin = Math.max(0, minT);
+      const vMax = Math.min(359.5, Math.max(vMin + 2.5, maxT));
+      const large = (vMax - vMin) > 180 ? 1 : 0;
+      const [x1, y1] = ovPt(vMin, rr);
+      const [x2, y2] = ovPt(vMax, rr);
+      ovArc.setAttribute('d', `M ${x1.toFixed(1)},${y1.toFixed(1)} A ${rr},${rr} 0 ${large},0 ${x2.toFixed(1)},${y2.toFixed(1)}`);
     }
   }
 })();

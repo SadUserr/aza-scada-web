@@ -2,6 +2,7 @@ from django.urls import path
 from . import api, views as v
 
 urlpatterns = [
+    path("health/", v.health_check, name="health_check"),
     path("api/inspecciones", api.inspecciones_api, name="api_inspecciones"),
     # Operador
     path("operador/", v.op_inspeccion, name="op_inspeccion"),
@@ -26,8 +27,10 @@ urlpatterns = [
     path("administracion/recetas/<int:pk>/toggle/", v.adm_receta_toggle, name="adm_receta_toggle"),
     path("administracion/recetas/<int:pk>/eliminar/", v.adm_receta_eliminar, name="adm_receta_eliminar"),
     path("administracion/lotes/", v.adm_lotes, name="adm_lotes"),
+    path("administracion/lotes/cargar-rafaga/", v.adm_cargar_rafaga, name="adm_cargar_rafaga"),
     path("administracion/lotes/<int:pk>/cerrar/", v.adm_lote_cerrar, name="adm_lote_cerrar"),
     path("administracion/lotes/<int:pk>/eliminar/", v.adm_lote_eliminar, name="adm_lote_eliminar"),
     path("administracion/tokens/", v.adm_tokens, name="adm_tokens"),
     path("administracion/tokens/<int:pk>/revocar/", v.adm_token_revocar, name="adm_token_revocar"),
+    path("administracion/respaldo/", v.adm_respaldo_json, name="adm_respaldo_json"),
 ]

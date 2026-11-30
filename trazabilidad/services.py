@@ -53,8 +53,8 @@ def validar_datos(d):
         return None, "id_batch: texto de 1 a 50 caracteres"
     if isinstance(ang, bool) or not isinstance(ang, (int, float)) or not math.isfinite(ang):
         return None, "angulo: debe ser numérico"
-    if not 0 <= ang <= 180:
-        return None, "angulo: debe estar entre 0 y 180"
+    if not 0 <= ang <= 360:
+        return None, "angulo: debe estar entre 0 y 360"
     fecha = timezone.now()
     if d.get("fecha"):
         try:
@@ -78,18 +78,11 @@ def validar_datos(d):
             "metricas": metricas}, None
 
 
-def ingestar(token, payload):
-    """CU13. Devuelve (http_status, cuerpo_json)."""
-    tok = validar_token(token)
-    if tok is None:                                                        # CU15 A1
-        log.warning("api: token de captura ausente, inválido o revocado")
-        _alarma(Alarma.INFORMATIVA, "token_invalido", "Intento de ingesta con token ausente, inválido o revocado")
-        registrar_auditoria("API Ingesta", "Token rechazado (401)", "Intento con token ausente, inválido o revocado",
-                            usuario_nombre="Estación no autorizada")
-        return 401, {"error": "No autorizado"}
+def registrar_desde_payload(payload, fuente="Carga web", usuario_manual=None):
+    """Valida e ingesta un payload de inspección sin requerir Bearer (usado por ingestar() y carga web)."""
     datos, error = validar_datos(payload)
     if error:                                                              # CU15 A2/A3
-        _alarma(Alarma.INFORMATIVA, "dato_invalido", f"Ingesta rechazada ({tok.nombre}): {error}")
+        _alarma(Alarma.INFORMATIVA, "dato_invalido", f"Ingesta rechazada ({fuente}): {error}")
         return 422, {"error": error}
     lote = Lote.objects.select_related("receta", "operador_activo", "operador_inicio").filter(codigo=datos["lote"]).first()
     if lote is None:                                                       # A4
@@ -102,7 +95,8 @@ def ingestar(token, payload):
         _alarma(Alarma.INFORMATIVA, "dato_invalido", f"Lote sin receta asignada: {lote.codigo}", lote=lote)
         return 422, {"error": "lote: todo lote debe tener una receta asignada"}
     estado, lmin, lmax = evaluar_estado(datos["angulo"], lote.receta)      # pasos 3–4
-    operador_turno = lote.operador_activo or lote.operador_inicio
+    operador_turno = lote.operador_activo or lote.operador_inicio or usuario_manual
+    deriva_detectada = False
     try:
         with transaction.atomic():
             reg = RegistroInspeccion.objects.create(                       # paso 5 (guarda límites usados)
@@ -117,9 +111,43 @@ def ingestar(token, payload):
                     "Inspecciones", "Rechazo angular detectado",
                     f"{reg.codigo} ({reg.id_batch}) · {reg.angulo}° fuera de {lmin}°–{lmax}° en lote {lote.codigo}",
                     usuario=operador_turno,
-                    usuario_nombre=operador_turno.username if operador_turno else f"Estación:{tok.nombre}",
+                    usuario_nombre=operador_turno.username if operador_turno else f"Estación:{fuente}",
                     rol_nombre=operador_turno.rol_nombre if operador_turno else "Visión Artificial",
                 )
+                # Alarma automática de deriva de proceso ante 3 rechazos consecutivos en el lote
+                ultimas_3 = list(
+                    RegistroInspeccion.objects.filter(lote=lote)
+                    .select_related("estado")
+                    .order_by("-fecha", "-id")[:3]
+                )
+                if len(ultimas_3) == 3 and all(r.estado.nombre == RegistroInspeccion.RECHAZADO for r in ultimas_3):
+                    deriva_detectada = True
+                    guia = reg.guia_operativa()
+                    serie = ", ".join(f"{r.angulo}°" for r in reversed(ultimas_3))
+                    _alarma(
+                        Alarma.CRITICA,
+                        Alarma.DERIVA,
+                        f"Deriva de proceso en lote {lote.codigo}: 3 rechazos consecutivos ({serie}). "
+                        f"Acción sugerida: {guia['accion']}.",
+                        lote,
+                        reg,
+                    )
     except IntegrityError:                                                 # A3: id_batch repetido
         return 409, {"error": "id_batch ya registrado en este lote"}
-    return 201, {"id": reg.pk, "codigo": reg.codigo, "estado": estado, "limite_min": lmin, "limite_max": lmax}
+    return 201, {
+        "id": reg.pk, "codigo": reg.codigo, "estado": estado,
+        "limite_min": lmin, "limite_max": lmax, "deriva": deriva_detectada,
+        "guia": reg.guia_operativa()["accion"],
+    }
+
+
+def ingestar(token, payload):
+    """CU13. Devuelve (http_status, cuerpo_json)."""
+    tok = validar_token(token)
+    if tok is None:                                                        # CU15 A1
+        log.warning("api: token de captura ausente, inválido o revocado")
+        _alarma(Alarma.INFORMATIVA, "token_invalido", "Intento de ingesta con token ausente, inválido o revocado")
+        registrar_auditoria("API Ingesta", "Token rechazado (401)", "Intento con token ausente, inválido o revocado",
+                            usuario_nombre="Estación no autorizada")
+        return 401, {"error": "No autorizado"}
+    return registrar_desde_payload(payload, fuente=tok.nombre)

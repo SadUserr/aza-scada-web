@@ -102,6 +102,58 @@
     <button class="btn mt-md" type="submit" style="inline-size:100%">Crear lote</button>
   </form>
 </div>
+
+<section class="card mt-md" aria-labelledby="carga-web-h">
+  <div class="card-header" style="flex-wrap:wrap;gap:8px">
+    <div>
+      <h2 id="carga-web-h">Carga de ráfagas simuladas desde la web (sin consola)</h2>
+      <div class="muted" style="font-size:.82rem">Alternativa a <code>simulador.py</code> para pruebas rápidas o importación de lotes de mediciones en formato JSON / CSV</div>
+    </div>
+    <span class="telemetry-chip">Misma validación que API · 0°–360° · Alarma de deriva</span>
+  </div>
+  <div class="grid g2">
+    <form method="post" action="{% url 'adm_cargar_rafaga' %}" style="padding:12px;border:1px solid var(--border-subtle);border-radius:var(--radius)">
+      {% csrf_token %}
+      <input type="hidden" name="modo" value="rapida">
+      <div class="card-title mb-sm">Simulación rápida en lote abierto</div>
+      <label for="sim-lote">Lote abierto destino</label>
+      <select id="sim-lote" name="lote_codigo" required>
+        {% for l in lotes %}
+          {% if l.abierto %}
+            <option value="{{ l.codigo }}">{{ l.codigo }} — [{{ l.receta.codigo_letra }}] {{ l.receta.nombre }} ({{ l.receta.min_tol }}°–{{ l.receta.max_tol }}°)</option>
+          {% endif %}
+        {% endfor %}
+      </select>
+      <div class="grid g3">
+        <div>
+          <label for="sim-cant">Cantidad (1–20)</label>
+          <input id="sim-cant" type="number" name="cantidad" min="1" max="20" value="5" required>
+        </div>
+        <div>
+          <label for="sim-centro">Ángulo centro (°)</label>
+          <input id="sim-centro" type="number" step="0.1" min="0" max="360" name="centro" value="12.5" required>
+        </div>
+        <div>
+          <label for="sim-disp">Dispersión (±°)</label>
+          <input id="sim-disp" type="number" step="0.05" min="0" max="5" name="dispersion" value="0.35" required>
+        </div>
+      </div>
+      <button class="btn dark mt-sm" type="submit">Generar ráfaga simulada</button>
+    </form>
+
+    <form method="post" action="{% url 'adm_cargar_rafaga' %}" enctype="multipart/form-data" style="padding:12px;border:1px solid var(--border-subtle);border-radius:var(--radius)">
+      {% csrf_token %}
+      <input type="hidden" name="modo" value="archivo">
+      <div class="card-title mb-sm">Importar archivo de lecturas (.json o .csv)</div>
+      <label for="sim-file">Archivo de ráfaga (máx. 200 registros · 250 KB)</label>
+      <input id="sim-file" type="file" name="archivo" accept=".json,.csv,application/json,text/csv" required>
+      <p class="muted mt-sm" style="font-size:.8rem">
+        Columnas CSV o claves JSON requeridas: <code>lote</code>, <code>id_batch</code>, <code>angulo</code> (0–360). Opcional: <code>carpeta</code>, <code>metricas</code>.
+      </p>
+      <button class="btn sec mt-sm" type="submit">Importar archivo</button>
+    </form>
+  </div>
+</section>
 {{ sugerencias|json_script:"sug-codigos" }}
 
 <dialog id="confirm-del-lote" class="scada-dialog" aria-labelledby="confirm-lote-title">

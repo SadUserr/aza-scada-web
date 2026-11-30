@@ -88,7 +88,7 @@ class PruebasUnitarias(Base):
         self.assertEqual(evaluar_estado(13.0, self.receta)[0], "Aprobado")
 
     def test_PU07_angulo_fuera_de_rango_fisico(self):
-        for ang in (-0.1, 180.1, float("nan")):
+        for ang in (-0.1, 360.1, float("nan")):
             datos, error = validar_datos({"lote": "L1", "id_batch": "B", "angulo": ang})
             self.assertIsNone(datos)
             self.assertTrue(error.startswith("angulo"))
@@ -208,7 +208,7 @@ class PruebasIntegracion(Base):
         self.assertEqual(RegistroInspeccion.objects.count(), 0)
 
     def test_PI09_angulo_fuera_de_rango(self):
-        r = self.api({"lote": "L1", "id_batch": "B1", "angulo": 200})
+        r = self.api({"lote": "L1", "id_batch": "B1", "angulo": 370})
         self.assertEqual(r.status_code, 422)
         self.assertEqual(RegistroInspeccion.objects.count(), 0)
 
@@ -660,3 +660,81 @@ class PruebasFuncionales(Base):
 
         r_adm = login("adm").get("/administracion/panel/")
         self.assertContains(r_adm, 'id="chart-eficiencia-ops"')
+
+    def test_PI46_rango_360_y_guia_operativa_y_overlay_hough(self):
+        rec360 = mk_receta(nombre="TF-360", lo=220.0, hi=250.0, letra="D")
+        Lote.objects.create(codigo="L360", receta=rec360, operador_inicio=self.op, operador_activo=self.op)
+        # 239.4° (valor real de captura planta) → Aprobado / Mantener ritmo
+        r1 = self.api({"lote": "L360", "id_batch": "B360-1", "angulo": 239.4})
+        self.assertEqual((r1.status_code, r1.json()["estado"], r1.json()["guia"]), (201, "Aprobado", "MANTENER RITMO"))
+        # Bajo mínimo → Adelantar siguiente batch
+        r2 = self.api({"lote": "L360", "id_batch": "B360-2", "angulo": 215.0})
+        self.assertEqual((r2.status_code, r2.json()["estado"], r2.json()["guia"]), (201, "Rechazado", "ADELANTAR SIGUIENTE BATCH"))
+        # Sobre máximo → Retrasar siguiente batch
+        r3 = self.api({"lote": "L360", "id_batch": "B360-3", "angulo": 255.0})
+        self.assertEqual((r3.status_code, r3.json()["estado"], r3.json()["guia"]), (201, "Rechazado", "RETRASAR SIGUIENTE BATCH"))
+        # Polling JSON incluye guía y detalle incluye overlay Hough
+        op_c = login("op")
+        u_json = op_c.get("/operador/ultima.json").json()
+        self.assertEqual(u_json["ultima"]["guia"]["accion"], "RETRASAR SIGUIENTE BATCH")
+        det = op_c.get(f"/inspeccion/{r3.json()['id']}/")
+        self.assertContains(det, 'id="frame-overlay-svg"')
+        self.assertContains(det, "RETRASAR SIGUIENTE BATCH")
+
+    def test_PI47_alarma_deriva_tres_rechazos_consecutivos(self):
+        r1 = self.api({"lote": "L1", "id_batch": "DR1", "angulo": 14.1})
+        r2 = self.api({"lote": "L1", "id_batch": "DR2", "angulo": 14.3})
+        self.assertFalse(r1.json()["deriva"])
+        self.assertFalse(r2.json()["deriva"])
+        self.assertFalse(Alarma.objects.filter(tipo=Alarma.DERIVA).exists())
+        r3 = self.api({"lote": "L1", "id_batch": "DR3", "angulo": 14.5})
+        self.assertTrue(r3.json()["deriva"])
+        self.assertTrue(Alarma.objects.filter(tipo=Alarma.DERIVA, nivel=Alarma.CRITICA, lote=self.lote).exists())
+
+    def test_PI48_estadistica_proceso_sigma_cp_cpk(self):
+        for i, ang in enumerate([12.40, 12.50, 12.55, 12.48, 12.52]):
+            mk_registro(self.lote, f"SPC-{i}", ang, "Aprobado", operador=self.op)
+        sup = login("sup")
+        r_dash = sup.get("/supervisor/")
+        est = r_dash.context["estadistica"]
+        self.assertIsNotNone(est["sigma"])
+        self.assertGreater(est["cp"], 1.33)
+        self.assertGreater(est["cpk"], 1.33)
+        self.assertEqual(est["clase"], "ok")
+        self.assertContains(r_dash, "Control estadístico de proceso")
+        r_inf = sup.get("/supervisor/informe/")
+        self.assertContains(r_inf, "Indicadores de capacidad estadística")
+
+    def test_PI49_health_check_y_respaldo_json(self):
+        rh = Client().get("/health/")
+        self.assertEqual(rh.status_code, 200)
+        hd = rh.json()
+        self.assertEqual((hd["status"], hd["database"]), ("ok", "ok"))
+        self.assertIsInstance(hd["db_latency_ms"], float)
+        # Solo Administrador puede descargar respaldo
+        self.assertEqual(login("op").get("/administracion/respaldo/").status_code, 403)
+        rb = login("adm").get("/administracion/respaldo/")
+        self.assertEqual(rb.status_code, 200)
+        self.assertIn("respaldo_aza_", rb["Content-Disposition"])
+        bdata = json.loads(rb.content.decode())
+        self.assertIn("recetas", bdata)
+        self.assertIn("politica_seguridad", bdata)
+        self.assertNotIn("password", rb.content.decode())
+        self.assertNotIn("token_hash", rb.content.decode())
+
+    def test_PI50_carga_rafaga_web_rapida_y_archivo(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        self.assertEqual(login("op").post("/administracion/lotes/cargar-rafaga/", {"modo": "rapida"}).status_code, 403)
+        adm = login("adm")
+        # Simulación rápida (3 lecturas centradas en 12.5°)
+        r_rap = adm.post("/administracion/lotes/cargar-rafaga/", {
+            "modo": "rapida", "lote_codigo": "L1", "cantidad": "3", "centro": "12.5", "dispersion": "0.1",
+        })
+        self.assertRedirects(r_rap, "/administracion/lotes/", fetch_redirect_response=False)
+        self.assertEqual(RegistroInspeccion.objects.filter(lote=self.lote).count(), 3)
+        # Importación desde archivo CSV (2 lecturas válidas)
+        csv_bytes = b"lote,id_batch,angulo,carpeta\nL1,CSV-01,12.4,RESULTADOS/csv1\nL1,CSV-02,14.8,RESULTADOS/csv2\n"
+        f_csv = SimpleUploadedFile("rafaga.csv", csv_bytes, content_type="text/csv")
+        r_csv = adm.post("/administracion/lotes/cargar-rafaga/", {"modo": "archivo", "archivo": f_csv})
+        self.assertRedirects(r_csv, "/administracion/lotes/", fetch_redirect_response=False)
+        self.assertEqual(RegistroInspeccion.objects.filter(lote=self.lote).count(), 5)

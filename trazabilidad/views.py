@@ -1,24 +1,31 @@
 import csv
+import io
+import json
 import logging
+import random
 import secrets
+import statistics
+import time
 from datetime import timedelta
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
 from django.core.validators import validate_email
+from django.db import connection
 from django.db.models import Avg, Count, Max, Min, ProtectedError, Q
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_GET, require_POST
 
 from cuentas.decorators import rol_requerido
 from cuentas.models import ConfiguracionSeguridad, Rol, Usuario
 from .auditoria import registrar_auditoria
 from .forms import ConfigSeguridadForm, LoteForm, ObservacionForm, RecetaForm, TokenForm, UsuarioForm
-from .models import Alarma, EstadoInspeccion, Lote, Receta, RegistroAuditoria, RegistroInspeccion, TokenApi, Turno
+from .models import Alarma, EstadoInspeccion, Lote, Observacion, Receta, RegistroAuditoria, RegistroInspeccion, TokenApi, Turno
+from .services import registrar_desde_payload
 
 log = logging.getLogger("aza.seguridad")
 
@@ -159,6 +166,78 @@ def _chart_eficiencia_operadores(rend_ops):
     }
 
 
+def _estadistica_proceso(qs):
+    """Calcula media (μ), desviación estándar muestral (σ) e índices de capacidad Cp / Cpk."""
+    rows = list(qs.values_list("angulo", "limite_min", "limite_max"))
+    n = len(rows)
+    if n == 0:
+        return {
+            "n": 0, "prom": None, "sigma": None, "cp": None, "cpk": None,
+            "estado": "Sin lecturas en el rango", "clase": "info", "banda": None,
+        }
+    angulos = [r[0] for r in rows]
+    prom = sum(angulos) / n
+    sigma = statistics.stdev(angulos) if n >= 2 else None
+    ventanas = {(lo, hi) for _, lo, hi in rows if lo is not None and hi is not None}
+
+    cp = cpk = None
+    banda = None
+    if len(ventanas) > 1:
+        estado, clase = "Filtra por 1 receta para Cp / Cpk", "info"
+    elif n < 2:
+        estado, clase = "Requiere ≥ 2 lecturas para σ / Cpk", "info"
+    elif not ventanas:
+        estado, clase = "Sin límites de tolerancia", "info"
+    elif sigma == 0:
+        lo, hi = next(iter(ventanas))
+        banda = f"{lo}°–{hi}°"
+        estado = "Sin variación (σ = 0)" if lo <= prom <= hi else "Centrado fuera de banda (σ = 0)"
+        clase = "ok" if lo <= prom <= hi else "bad"
+    else:
+        lo, hi = next(iter(ventanas))
+        banda = f"{lo}°–{hi}°"
+        cp = round((hi - lo) / (6.0 * sigma), 2)
+        cpk = round(min(hi - prom, prom - lo) / (3.0 * sigma), 2)
+        if cpk >= 1.33:
+            estado, clase = "Proceso capaz (Cpk ≥ 1,33)", "ok"
+        elif cpk >= 1.0:
+            estado, clase = "Capacidad marginal (1,00 – 1,32)", "warn"
+        else:
+            estado, clase = "Fuera de capacidad (Cpk < 1,00)", "bad"
+
+    return {
+        "n": n,
+        "prom": round(prom, 2),
+        "sigma": round(sigma, 3) if sigma is not None else None,
+        "cp": cp,
+        "cpk": cpk,
+        "estado": estado,
+        "clase": clase,
+        "banda": banda,
+    }
+
+
+@require_GET
+def health_check(request):
+    """Endpoint de salud y latencia de BD para monitoreo en producción (Render/ES4)."""
+    t0 = time.perf_counter()
+    try:
+        with connection.cursor() as cur:
+            cur.execute("SELECT 1")
+            cur.fetchone()
+        lat_ms = round((time.perf_counter() - t0) * 1000, 2)
+        engine = "postgresql" if "postgresql" in connection.settings_dict.get("ENGINE", "") else "sqlite"
+        return JsonResponse({
+            "status": "ok",
+            "database": "ok",
+            "engine": engine,
+            "db_latency_ms": lat_ms,
+            "timestamp": timezone.localtime().isoformat(),
+        })
+    except Exception:
+        return JsonResponse({"status": "degraded", "database": "error"}, status=503)
+
+
 # ---------------------------------------------------------------- Operador
 @rol_requerido(OP)
 def op_inspeccion(request):                                              # CU03
@@ -225,6 +304,7 @@ def op_ultima_json(request):                                             # actua
             "op_inicio": r.lote.operador_inicio.nombre_completo if r.lote.operador_inicio else "Pendiente",
             "confianza": (r.metricas or {}).get("angle_confidence", "ESTÁNDAR"),
             "min": r.limite_min, "max": r.limite_max,
+            "guia": r.guia_operativa(),
             "hora": timezone.localtime(r.fecha).strftime("%d/%m %H:%M:%S"),
         },
         "kpis": _kpis_operador(),
@@ -329,6 +409,7 @@ def sup_dashboard(request):                                              # CU06
         "rendimiento_turnos": _rendimiento_turnos(qs),
         "rendimiento_operadores": rend_ops,
         "chart_operadores": _chart_eficiencia_operadores(rend_ops),
+        "estadistica": _estadistica_proceso(qs),
         "recetas": Receta.objects.all(), "estados": _estados(),
         "turnos": Turno.objects.order_by("id"), "operadores": Usuario.objects.filter(rol__nombre=OP).order_by("username")})
 
@@ -474,6 +555,7 @@ def sup_informe_gestion(request):                                        # Infor
         "rendimiento_turnos": turnos,
         "rendimiento_operadores": operadores,
         "chart_operadores": _chart_eficiencia_operadores(operadores),
+        "estadistica": _estadistica_proceso(qs),
         "por_receta": por_receta,
         "lotes_periodo": lotes_periodo,
         "alarmas_criticas_total": alarmas_criticas_total,
@@ -807,3 +889,197 @@ def adm_token_revocar(request, pk):
     log.info("admin %s revocó el token de captura #%s (%s)", request.user.username, t.pk, t.nombre)
     registrar_auditoria("Tokens API", "Revocación de token", f"Revocó token #{t.pk} ('{t.nombre}')", request=request)
     return redirect("adm_tokens")
+
+
+@rol_requerido(ADM)
+@require_GET
+def adm_respaldo_json(request):
+    """Descarga un respaldo estructurado JSON de datos operacionales y auditoría (sin credenciales ni hashes)."""
+    ahora = timezone.localtime()
+    cfg = ConfiguracionSeguridad.actual()
+    payload = {
+        "generado_en": ahora.isoformat(),
+        "generado_por": request.user.username,
+        "politica_seguridad": {
+            "max_intentos_fallidos": cfg.max_intentos_fallidos,
+            "minutos_bloqueo": cfg.minutos_bloqueo,
+        },
+        "recetas": list(Receta.objects.values("id", "codigo_letra", "nombre", "espesor_mm", "material", "min_tol", "max_tol", "activo")),
+        "lotes": [
+            {
+                "codigo": l.codigo,
+                "receta": l.receta.nombre,
+                "operador_inicio": l.operador_inicio.username if l.operador_inicio else None,
+                "operador_activo": l.operador_activo.username if l.operador_activo else None,
+                "operador_fin": l.operador_fin.username if l.operador_fin else None,
+                "fecha_inicio": l.fecha_inicio.isoformat(),
+                "fecha_fin": l.fecha_fin.isoformat() if l.fecha_fin else None,
+                "cantidad": l.cantidad,
+            }
+            for l in Lote.objects.select_related("receta", "operador_inicio", "operador_activo", "operador_fin").order_by("-fecha_inicio")
+        ],
+        "inspecciones": [
+            {
+                "codigo": r.codigo,
+                "lote": r.lote.codigo,
+                "id_batch": r.id_batch,
+                "fecha": r.fecha.isoformat(),
+                "angulo": r.angulo,
+                "limite_min": r.limite_min,
+                "limite_max": r.limite_max,
+                "estado": r.estado.nombre,
+                "turno": r.turno.nombre if r.turno else None,
+                "operador": r.operador.username if r.operador else None,
+                "carpeta": r.carpeta,
+                "metricas": r.metricas,
+            }
+            for r in RegistroInspeccion.objects.select_related("lote", "estado", "turno", "operador")[:2000]
+        ],
+        "observaciones": [
+            {
+                "inspeccion": o.registro.codigo,
+                "usuario": o.usuario.username,
+                "fecha": o.fecha.isoformat(),
+                "tipo": o.tipo,
+                "descripcion": o.descripcion,
+            }
+            for o in Observacion.objects.select_related("registro", "usuario")[:1000]
+        ],
+        "alarmas": [
+            {
+                "fecha": a.fecha.isoformat(),
+                "nivel": a.nivel,
+                "tipo": a.tipo,
+                "descripcion": a.descripcion,
+                "lote": a.lote.codigo if a.lote else None,
+                "atendida": a.atendida,
+            }
+            for a in Alarma.de_proceso().select_related("lote")[:1000]
+        ],
+        "auditoria": [
+            {
+                "fecha": a.fecha.isoformat(),
+                "usuario": a.usuario_nombre,
+                "rol": a.rol_nombre,
+                "modulo": a.modulo,
+                "accion": a.accion,
+                "detalle": a.detalle,
+                "ip": a.ip,
+            }
+            for a in RegistroAuditoria.objects.all()[:1000]
+        ],
+    }
+    registrar_auditoria(
+        "Respaldo",
+        "Descarga de respaldo JSON",
+        f"Exportó respaldo completo ({len(payload['inspecciones'])} inspecciones, {len(payload['auditoria'])} eventos)",
+        request=request,
+    )
+    resp = HttpResponse(json.dumps(payload, ensure_ascii=False, indent=2), content_type="application/json; charset=utf-8")
+    resp["Content-Disposition"] = f'attachment; filename="respaldo_aza_{ahora:%Y%m%d_%H%M%S}.json"'
+    return resp
+
+
+@rol_requerido(ADM)
+@require_POST
+def adm_cargar_rafaga(request):
+    """Permite cargar inspecciones simuladas desde archivo JSON/CSV o generar una ráfaga de prueba en un lote abierto."""
+    modo = request.POST.get("modo", "archivo")
+    items = []
+
+    if modo == "rapida":
+        lote_cod = request.POST.get("lote_codigo", "").strip()
+        try:
+            cantidad = max(1, min(20, int(request.POST.get("cantidad", "5"))))
+            centro = float(request.POST.get("centro", "12.5"))
+            dispersion = max(0.0, min(5.0, float(request.POST.get("dispersion", "0.35"))))
+        except ValueError:
+            messages.error(request, "Parámetros numéricos inválidos para la simulación.")
+            return redirect("adm_lotes")
+        lote_obj = Lote.objects.filter(codigo=lote_cod, fecha_fin__isnull=True).first()
+        if not lote_obj:
+            messages.error(request, "Selecciona un lote abierto válido para simular.")
+            return redirect("adm_lotes")
+        ahora = timezone.now()
+        sufijo = f"{ahora:%H%M%S}"
+        for i in range(1, cantidad + 1):
+            ang = round(max(0.0, min(360.0, random.gauss(centro, dispersion))), 2)  # nosec B311 - simulación académica
+            bid = f"{lote_obj.codigo}-WEB{i:02d}_{sufijo}"[:50]
+            items.append({
+                "lote": lote_obj.codigo,
+                "id_batch": bid,
+                "angulo": ang,
+                "carpeta": f"RESULTADOS/{ahora:%Y-%m-%d}/{bid}",
+                "metricas": {
+                    "total_frames": 130,
+                    "scene": "oscura",
+                    "exit_confidence": "ALTA",
+                    "circle_method": "hough",
+                    "circle_radius": 310.0,
+                    "exit_angle_deg": ang,
+                    "angle_confidence": "ALTA",
+                    "origen": "carga_web",
+                },
+            })
+    else:
+        archivo = request.FILES.get("archivo")
+        if not archivo:
+            messages.error(request, "Selecciona un archivo .json o .csv con las lecturas a cargar.")
+            return redirect("adm_lotes")
+        if archivo.size > 250_000:
+            messages.error(request, "El archivo supera el límite de 250 KB.")
+            return redirect("adm_lotes")
+        raw = archivo.read().decode("utf-8-sig", errors="replace")
+        nombre = (archivo.name or "").lower()
+        if nombre.endswith(".json"):
+            try:
+                parsed = json.loads(raw)
+                items = parsed if isinstance(parsed, list) else [parsed]
+            except json.JSONDecodeError:
+                messages.error(request, "El archivo JSON no tiene un formato válido.")
+                return redirect("adm_lotes")
+        elif nombre.endswith(".csv"):
+            reader = csv.DictReader(io.StringIO(raw))
+            for row in reader:
+                try:
+                    ang = float(row.get("angulo", ""))
+                except ValueError:
+                    ang = row.get("angulo")
+                items.append({
+                    "lote": (row.get("lote") or "").strip(),
+                    "id_batch": (row.get("id_batch") or "").strip(),
+                    "angulo": ang,
+                    "carpeta": (row.get("carpeta") or "").strip(),
+                })
+        else:
+            messages.error(request, "Solo se aceptan archivos .json o .csv.")
+            return redirect("adm_lotes")
+        if len(items) > 200:
+            messages.error(request, "Máximo 200 inspecciones por carga.")
+            return redirect("adm_lotes")
+
+    ok_n, err_n, derivas, primer_error = 0, 0, 0, None
+    for it in items:
+        code, body = registrar_desde_payload(it, fuente=f"Web:{request.user.username}")
+        if code == 201:
+            ok_n += 1
+            if body.get("deriva"):
+                derivas += 1
+        else:
+            err_n += 1
+            if not primer_error:
+                primer_error = body.get("error", f"HTTP {code}")
+
+    registrar_auditoria(
+        "Inspecciones",
+        "Carga de ráfaga desde web",
+        f"Modo '{modo}': {ok_n} registradas, {err_n} rechazadas por validación/duplicado, {derivas} derivas detectadas",
+        request=request,
+    )
+    if ok_n:
+        extra = f" · ⚠ {derivas} alerta(s) de deriva de proceso" if derivas else ""
+        omit = f" ({err_n} omitidas: {primer_error})" if err_n else ""
+        messages.success(request, f"Se registraron {ok_n} inspecciones correctamente{omit}{extra}.")
+    else:
+        messages.error(request, f"No se pudo registrar ninguna inspección ({primer_error or 'archivo vacío'}).")
+    return redirect("adm_lotes")

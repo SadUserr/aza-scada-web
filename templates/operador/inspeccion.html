@@ -59,6 +59,16 @@
             <div class="tol-scale-marker" id="tol-marker" style="left:50%"></div>
           </div>
         </div>
+
+        {% with g=ultima.guia_operativa %}
+        <div id="h-guia-box" class="mt-sm" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:var(--radius);border:1px solid var(--border-subtle);background:var(--surface-well)">
+          <div>
+            <span class="meta-lbl">Decisión operativa (siguiente batch)</span>
+            <div id="h-guia-det" class="muted" style="font-size:.82rem">{{ g.detalle }}</div>
+          </div>
+          <span id="h-guia-tag" class="tag {{ g.clase }}" style="font-size:.8rem">{{ g.icono }} {{ g.accion }}</span>
+        </div>
+        {% endwith %}
       </div>
 
       <div>
@@ -359,7 +369,7 @@
         }
         const span = Math.max(2, (maxTol - minTol) * 3);
         const wMin = Math.max(0, nom - span / 2);
-        const wMax = Math.min(180, nom + span / 2);
+        const wMax = Math.min(360, nom + span / 2);
         const wLen = Math.max(0.1, wMax - wMin);
         const zLeft = Math.max(0, Math.min(100, ((minTol - wMin) / wLen) * 100));
         const zRight = Math.max(0, Math.min(100, ((maxTol - wMin) / wLen) * 100));
@@ -463,6 +473,15 @@
         const hero = document.getElementById('hero');
         if (hero) {
           hero.className = 'hero-panel ' + (u.estado === 'Aprobado' ? 'state-ok' : (u.estado === 'Rechazado' ? 'state-bad' : 'state-info'));
+        }
+        if (u.guia) {
+          const gTag = document.getElementById('h-guia-tag');
+          const gDet = document.getElementById('h-guia-det');
+          if (gTag) {
+            gTag.className = 'tag ' + u.guia.clase;
+            gTag.textContent = `${u.guia.icono} ${u.guia.accion}`;
+          }
+          if (gDet) gDet.textContent = u.guia.detalle;
         }
         renderInstrument(u.angulo, u.min, u.max, u.estado);
         if (isNew && u.estado === 'Rechazado') beepReject();

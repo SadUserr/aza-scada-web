@@ -61,6 +61,36 @@
   </article>
 </section>
 
+{% if estadistica %}
+<section class="card" aria-labelledby="spc-h">
+  <div class="card-header" style="flex-wrap:wrap;gap:8px">
+    <div>
+      <h2 id="spc-h">Control estadístico de proceso (SPC · σ / Cp / Cpk)</h2>
+      <div class="muted" style="font-size:.82rem">Evaluación de dispersión angular y capacidad respecto a límites de tolerancia{% if estadistica.banda %} ({{ estadistica.banda }}){% endif %}</div>
+    </div>
+    <span class="tag {{ estadistica.clase }}">{{ estadistica.estado }}</span>
+  </div>
+  <div class="grid g4">
+    <div class="meta-cell">
+      <span class="meta-lbl">Media angular (μ)</span>
+      <span class="meta-val">{% if estadistica.prom != None %}{{ estadistica.prom }}°{% else %}—{% endif %}</span>
+    </div>
+    <div class="meta-cell">
+      <span class="meta-lbl">Desviación estándar (σ)</span>
+      <span class="meta-val">{% if estadistica.sigma != None %}{{ estadistica.sigma }}°{% else %}—{% endif %}</span>
+    </div>
+    <div class="meta-cell">
+      <span class="meta-lbl">Índice potencial (Cp)</span>
+      <span class="meta-val">{% if estadistica.cp != None %}{{ estadistica.cp }}{% else %}—{% endif %}</span>
+    </div>
+    <div class="meta-cell">
+      <span class="meta-lbl">Capacidad real (Cpk)</span>
+      <span class="meta-val">{% if estadistica.cpk != None %}{{ estadistica.cpk }}{% else %}—{% endif %}</span>
+    </div>
+  </div>
+</section>
+{% endif %}
+
 <div class="grid g2">
   <section class="card">
     <div class="card-header">

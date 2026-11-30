@@ -75,6 +75,33 @@
     </div>
   </section>
 
+  {% if estadistica %}
+  <section class="report-section mt-md" aria-labelledby="rep-spc-h">
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-block-end:8px">
+      <h3 id="rep-spc-h" style="margin:0">Indicadores de capacidad estadística (SPC)</h3>
+      <span class="tag {{ estadistica.clase }}">{{ estadistica.estado }}</span>
+    </div>
+    <div class="grid g4">
+      <div class="meta-cell">
+        <span class="meta-lbl">Media (μ)</span>
+        <span class="meta-val">{% if estadistica.prom != None %}{{ estadistica.prom }}°{% else %}—{% endif %}</span>
+      </div>
+      <div class="meta-cell">
+        <span class="meta-lbl">Desv. Estándar (σ)</span>
+        <span class="meta-val">{% if estadistica.sigma != None %}{{ estadistica.sigma }}°{% else %}—{% endif %}</span>
+      </div>
+      <div class="meta-cell">
+        <span class="meta-lbl">Índice Cp</span>
+        <span class="meta-val">{% if estadistica.cp != None %}{{ estadistica.cp }}{% else %}—{% endif %}</span>
+      </div>
+      <div class="meta-cell">
+        <span class="meta-lbl">Índice Cpk</span>
+        <span class="meta-val">{% if estadistica.cpk != None %}{{ estadistica.cpk }}{% else %}—{% endif %}</span>
+      </div>
+    </div>
+  </section>
+  {% endif %}
+
   <section class="report-summary-box mt-md" aria-labelledby="resumen-auto-h">
     <h3 id="resumen-auto-h">Síntesis ejecutiva del período</h3>
     {% if total %}
