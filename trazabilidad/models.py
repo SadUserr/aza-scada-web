@@ -11,11 +11,13 @@ from django.utils import timezone
 
 
 class Receta(models.Model):
-    """Tabla RECETA (6.2.3): producto (código letra, espesor y material) y tolerancias angulares."""
+    """Tabla RECETA (6.2.3): producto (letra, espesor, acero, rendimiento km, ángulo ideal y tolerancias)."""
     codigo_letra = models.CharField("código / letra", max_length=6, default="A")
     nombre = models.CharField(max_length=100, unique=True)
     espesor_mm = models.FloatField("espesor (mm)")
     material = models.CharField(max_length=50)
+    rendimiento_km = models.FloatField("rendimiento por palanquilla (km)", default=6.0)
+    angulo_ideal = models.FloatField("ángulo ideal de salida (°)", null=True, blank=True)
     min_tol = models.FloatField("tolerancia mínima (°)")
     max_tol = models.FloatField("tolerancia máxima (°)")
     activo = models.BooleanField(default=True)      # se desactiva, nunca se borra (CU11 A2)
@@ -23,8 +25,13 @@ class Receta(models.Model):
     class Meta:
         constraints = [
             models.CheckConstraint(condition=Q(espesor_mm__gt=0), name="ck_receta_espesor"),
+            models.CheckConstraint(condition=Q(rendimiento_km__gt=0), name="ck_receta_rendimiento"),
             models.CheckConstraint(condition=Q(min_tol__gte=0, max_tol__lte=360, min_tol__lt=models.F("max_tol")),
                                    name="ck_receta_tolerancias"),
+            models.CheckConstraint(
+                condition=Q(angulo_ideal__isnull=True) | (Q(angulo_ideal__gte=models.F("min_tol")) & Q(angulo_ideal__lte=models.F("max_tol"))),
+                name="ck_receta_angulo_ideal",
+            ),
         ]
 
     def clean(self):
@@ -33,16 +40,28 @@ class Receta(models.Model):
             raise ValidationError("El código/letra de receta es obligatorio (ej. A, B, TF6).")
         if self.espesor_mm is not None and self.espesor_mm <= 0:
             raise ValidationError("El espesor debe ser mayor que 0 mm.")
+        if self.rendimiento_km is not None and self.rendimiento_km <= 0:
+            raise ValidationError("El rendimiento por palanquilla debe ser mayor que 0 km.")
         if self.min_tol is None or self.max_tol is None:
             return
         if not (0 <= self.min_tol <= 360 and 0 <= self.max_tol <= 360):
             raise ValidationError("Las tolerancias deben estar entre 0° y 360°.")
         if self.min_tol >= self.max_tol:
             raise ValidationError("La tolerancia mínima debe ser menor que la máxima.")
+        if self.angulo_ideal is not None and not (self.min_tol <= self.angulo_ideal <= self.max_tol):
+            raise ValidationError("El ángulo ideal debe encontrarse dentro de la ventana de tolerancia.")
 
     def save(self, *args, **kwargs):
         self.codigo_letra = (self.codigo_letra or "A").strip().upper()
+        if self.angulo_ideal is None and self.min_tol is not None and self.max_tol is not None:
+            self.angulo_ideal = round((self.min_tol + self.max_tol) / 2.0, 2)
         super().save(*args, **kwargs)
+
+    @property
+    def ideal_calculado(self):
+        if self.angulo_ideal is not None:
+            return self.angulo_ideal
+        return round((self.min_tol + self.max_tol) / 2.0, 2)
 
     def __str__(self):
         return f"[{self.codigo_letra}] {self.nombre} ({self.min_tol}°–{self.max_tol}°)"
@@ -203,11 +222,12 @@ class Observacion(models.Model):
 
 
 class Alarma(models.Model):
-    """Tabla ALARMA (6.2.7). Incluye deriva de proceso ante 3 rechazos consecutivos."""
+    """Tabla ALARMA (6.2.7). Incluye deriva de proceso (3 rechazos) y alertas de seguridad para Supervisor."""
     CRITICA, INFORMATIVA = "critica", "informativa"
     RECUPERACION = "solicitud_recuperacion"
     DERIVA = "deriva_proceso"
-    TIPOS = ["rechazado", DERIVA, "sin_receta", "dato_invalido", "token_invalido", RECUPERACION]
+    SEGURIDAD_ACCESO = "seguridad_acceso"
+    TIPOS = ["rechazado", DERIVA, "sin_receta", "dato_invalido", "token_invalido", SEGURIDAD_ACCESO, RECUPERACION]
     fecha = models.DateTimeField(default=timezone.now)
     nivel = models.CharField(max_length=15, choices=[(CRITICA, "Crítica"), (INFORMATIVA, "Informativa")])
     tipo = models.CharField(max_length=40, choices=[(t, t) for t in TIPOS])
@@ -223,8 +243,13 @@ class Alarma(models.Model):
 
     @classmethod
     def de_proceso(cls):
-        """Alarmas que ve el Operador (excluye solicitudes de recuperación de contraseña)."""
-        return cls.objects.exclude(tipo=cls.RECUPERACION)
+        """Alarmas operacionales visibles para el Operador (excluye seguridad de acceso y recuperación)."""
+        return cls.objects.exclude(tipo__in=[cls.RECUPERACION, cls.SEGURIDAD_ACCESO])
+
+    @classmethod
+    def de_seguridad(cls):
+        """Alertas de bloqueos e intentos fallidos reiterados visibles en tiempo real para el Supervisor."""
+        return cls.objects.filter(tipo=cls.SEGURIDAD_ACCESO)
 
 
 class TokenApi(models.Model):

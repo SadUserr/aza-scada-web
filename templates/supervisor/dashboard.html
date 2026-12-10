@@ -8,11 +8,49 @@
     <div class="muted">Indicadores consolidados de conformidad angular, rendimiento por turno y productividad por operador</div>
   </div>
   <div class="page-actions">
+    <a class="btn sec" href="{% url 'sup_operadores' %}">
+      Habilitar operadores{% if ops_bloqueados %} <span class="tag bad" style="margin-inline-start:4px">{{ ops_bloqueados }} bloq.</span>{% endif %}
+    </a>
     <a class="btn" href="{% url 'sup_informe_gestion' %}?{{ request.GET.urlencode }}">Informe de gestión</a>
     <a id="btn-exportar-csv" class="btn dark" href="{% url 'sup_exportar' %}?{{ request.GET.urlencode }}">⬇ Exportar CSV</a>
     <a class="btn sec" href="{% url 'sup_tendencias' %}?{{ request.GET.urlencode }}">Ver curva de tendencia →</a>
   </div>
 </div>
+
+<section id="sec-live-card" class="card" style="border-inline-start:4px solid var(--bad-accent);background:var(--bad-bg)" {% if not alertas_seguridad %}hidden{% endif %} aria-labelledby="sup-sec-h">
+  <div class="card-header" style="border-color:var(--bad-border);flex-wrap:wrap;gap:8px">
+    <h2 id="sup-sec-h" style="color:var(--bad-ink)">⚠ Alertas de seguridad e intentos fallidos en tiempo real</h2>
+    <div style="display:flex;gap:8px;align-items:center">
+      <span id="sec-live-count" class="tag bad">{{ alertas_seguridad|length }} activa{{ alertas_seguridad|length|pluralize }}</span>
+      <a class="btn sec sm" href="{% url 'sup_operadores' %}">Gestionar desbloqueos →</a>
+    </div>
+  </div>
+  <div id="sec-live-list" class="alarm-list">
+    {% for a in alertas_seguridad %}
+    <div class="alarm-row {{ a.nivel }}">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <span class="tag {% if a.nivel == 'critica' %}bad{% else %}warn{% endif %}">{% if a.nivel == 'critica' %}▲ Crítica{% else %}● Aviso{% endif %}</span>
+        <span>{{ a.descripcion }}</span>
+        <span class="mono muted" style="font-size:.75rem">{{ a.fecha|date:"d/m H:i:s" }}</span>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        {% if a.usuario and a.usuario.rol_nombre == 'Operador' %}
+        <form class="sec-form" method="post" action="{% url 'sup_operador_habilitar' a.usuario_id %}">
+          {% csrf_token %}
+          <input type="hidden" name="next" value="sup_dashboard">
+          <button class="btn sm" type="submit">Desbloquear operador</button>
+        </form>
+        {% endif %}
+        <form class="sec-form" method="post" action="{% url 'sup_alerta_seguridad_atender' a.pk %}">
+          {% csrf_token %}
+          <input type="hidden" name="next" value="sup_dashboard">
+          <button class="btn sec sm" type="submit">Revisada</button>
+        </form>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</section>
 
 <div id="csv-feedback" class="msg info" role="status" aria-live="polite" hidden>
   Preparando archivo <strong>reporte_inspecciones.csv</strong> con los filtros activos… La descarga comenzará automáticamente.
@@ -239,6 +277,36 @@
       setTimeout(function() { box.hidden = true; }, 6000);
     });
   }
+
+  // Polling en tiempo real de alertas de seguridad de acceso (cada 10 s)
+  const secCard = document.getElementById('sec-live-card');
+  const secList = document.getElementById('sec-live-list');
+  const secCnt = document.getElementById('sec-live-count');
+  const csrfEl = document.querySelector('input[name=csrfmiddlewaretoken]');
+  const esc = function(s) { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; };
+  async function pollSeguridad() {
+    if (!secCard || !secList) return;
+    try {
+      const r = await fetch("{% url 'sup_alertas_seguridad_json' %}", {cache: 'no-store'});
+      if (!r.ok) return;
+      const d = await r.json();
+      secCard.hidden = !d.count;
+      if (secCnt) secCnt.textContent = d.count + (d.count === 1 ? ' activa' : ' activas');
+      if (d.count && csrfEl) {
+        const tok = esc(csrfEl.value);
+        secList.innerHTML = d.alertas.map(function(a) {
+          const cls = a.nivel === 'critica' ? 'bad' : 'warn';
+          const lbl = a.nivel === 'critica' ? '▲ Crítica' : '● Aviso';
+          const unlock = a.usuario_id
+            ? `<form class="sec-form" method="post" action="/supervisor/operadores/${a.usuario_id}/habilitar/"><input type="hidden" name="csrfmiddlewaretoken" value="${tok}"><input type="hidden" name="next" value="sup_dashboard"><button class="btn sm" type="submit">Desbloquear operador</button></form>`
+            : '';
+          const ack = `<form class="sec-form" method="post" action="/supervisor/alertas-seguridad/${a.id}/atender/"><input type="hidden" name="csrfmiddlewaretoken" value="${tok}"><input type="hidden" name="next" value="sup_dashboard"><button class="btn sec sm" type="submit">Revisada</button></form>`;
+          return `<div class="alarm-row ${esc(a.nivel)}"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span class="tag ${cls}">${lbl}</span><span>${esc(a.descripcion)}</span><span class="mono muted" style="font-size:.75rem">${esc(a.hora)}</span></div><div style="display:flex;gap:6px;flex-wrap:wrap">${unlock}${ack}</div></div>`;
+        }).join('');
+      }
+    } catch (e) {}
+  }
+  setInterval(pollSeguridad, 10000);
 })();
 </script>
 {% endblock %}

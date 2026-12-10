@@ -5,15 +5,23 @@ from .models import Lote, Observacion, Receta
 
 class RecetaForm(forms.ModelForm):
     codigo_letra = forms.CharField(max_length=6, required=False, label="Código / Letra de receta")
+    rendimiento_km = forms.FloatField(min_value=0.1, initial=6.0, required=False, label="Rendimiento palanquilla (km)")
+    angulo_ideal = forms.FloatField(min_value=0.0, max_value=360.0, required=False, label="Ángulo ideal de salida (°)")
 
     class Meta:
         model = Receta
-        fields = ["codigo_letra", "nombre", "espesor_mm", "material", "min_tol", "max_tol"]
+        fields = ["codigo_letra", "nombre", "espesor_mm", "material", "rendimiento_km", "angulo_ideal", "min_tol", "max_tol"]
 
     def clean_codigo_letra(self):
         val = (self.cleaned_data.get("codigo_letra") or "").strip().upper()
         if not val:
             return (self.instance.codigo_letra if self.instance and self.instance.pk else "A") or "A"
+        return val
+
+    def clean_rendimiento_km(self):
+        val = self.cleaned_data.get("rendimiento_km")
+        if val is None:
+            return getattr(self.instance, "rendimiento_km", 6.0) or 6.0
         return val
 
 
@@ -82,10 +90,26 @@ class ConfigSeguridadForm(forms.ModelForm):
         max_value=ConfiguracionSeguridad.MAX_BLOQUEO,
         label="Duración del bloqueo (min)",
     )
+    login_rate_limit = forms.IntegerField(
+        min_value=ConfiguracionSeguridad.MIN_LOGIN_RL,
+        max_value=ConfiguracionSeguridad.MAX_LOGIN_RL,
+        required=False,
+        label="Límite de intentos / min por IP (Rate Limit)",
+    )
+    captcha_activo = forms.BooleanField(
+        required=False,
+        label="Exigir CAPTCHA en inicio de sesión",
+    )
 
     class Meta:
         model = ConfiguracionSeguridad
-        fields = ["max_intentos_fallidos", "minutos_bloqueo"]
+        fields = ["max_intentos_fallidos", "minutos_bloqueo", "login_rate_limit", "captcha_activo"]
+
+    def clean_login_rate_limit(self):
+        val = self.cleaned_data.get("login_rate_limit")
+        if val is None:
+            return getattr(self.instance, "login_rate_limit", 20) or 20
+        return val
 
 
 class ObservacionForm(forms.ModelForm):

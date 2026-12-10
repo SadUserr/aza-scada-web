@@ -37,18 +37,24 @@ class Command(BaseCommand):
             Rol.objects.get_or_create(nombre=n)
         r6, _ = Receta.objects.get_or_create(
             nombre="TF-6 mm",
-            defaults={"codigo_letra": "A", "min_tol": 12.0, "max_tol": 13.0, "espesor_mm": 6.0, "material": "SAE 1008"},
+            defaults={
+                "codigo_letra": "A", "min_tol": 12.0, "max_tol": 13.0, "angulo_ideal": 12.5,
+                "espesor_mm": 6.0, "material": "SAE 1008", "rendimiento_km": 8.0,
+            },
         )
-        if r6.codigo_letra != "A":
-            r6.codigo_letra = "A"
-            r6.save(update_fields=["codigo_letra"])
+        if r6.codigo_letra != "A" or r6.rendimiento_km != 8.0 or r6.angulo_ideal is None:
+            r6.codigo_letra, r6.rendimiento_km, r6.angulo_ideal = "A", 8.0, 12.5
+            r6.save(update_fields=["codigo_letra", "rendimiento_km", "angulo_ideal"])
         r10, _ = Receta.objects.get_or_create(
             nombre="TF-10 mm",
-            defaults={"codigo_letra": "B", "min_tol": 16.0, "max_tol": 17.0, "espesor_mm": 10.0, "material": "SAE 1010"},
+            defaults={
+                "codigo_letra": "B", "min_tol": 16.0, "max_tol": 17.0, "angulo_ideal": 16.5,
+                "espesor_mm": 10.0, "material": "SAE 1010", "rendimiento_km": 3.0,
+            },
         )
-        if r10.codigo_letra != "B":
-            r10.codigo_letra = "B"
-            r10.save(update_fields=["codigo_letra"])
+        if r10.codigo_letra != "B" or r10.rendimiento_km != 3.0 or r10.angulo_ideal is None:
+            r10.codigo_letra, r10.rendimiento_km, r10.angulo_ideal = "B", 3.0, 16.5
+            r10.save(update_fields=["codigo_letra", "rendimiento_km", "angulo_ideal"])
 
         admin = Usuario.objects.filter(rol__nombre=Rol.ADMINISTRADOR).first()
         if admin is None:

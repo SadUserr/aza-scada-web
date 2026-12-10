@@ -51,6 +51,7 @@ TEMPLATES = [{
         "django.template.context_processors.request",
         "django.contrib.auth.context_processors.auth",
         "django.contrib.messages.context_processors.messages",
+        "cuentas.context_processors.app_info",
     ]},
 }]
 WSGI_APPLICATION = "aza.wsgi.application"
@@ -103,9 +104,15 @@ SESSION_SAVE_EVERY_REQUEST = True
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"
 
+# Identidad, versión y autoría visible en pie de página y sección Acerca de
+APP_VERSION = "2.1.0"
+APP_AUTORES = "Benjamín Hernán González Soto y Martín Ignacio Rivera Cuevas"
+
 # Políticas definidas en el informe (7.1) — valores iniciales de ConfiguracionSeguridad
 MAX_INTENTOS_FALLIDOS = 5
 MINUTOS_BLOQUEO = 15
+LOGIN_RATE_LIMIT = int(os.getenv("LOGIN_RATE_LIMIT", "20"))              # máx. POST /login/ por min e IP
+CAPTCHA_ENABLED = os.getenv("AZA_CAPTCHA_ENABLED", "0" if _TESTING else "1") == "1"
 LARGO_MIN_PASSWORD = 12
 API_LIMITE_POR_MINUTO = int(os.getenv("API_LIMITE_POR_MINUTO", "120"))   # límite por IP a la API (7.2)
 API_MAX_BYTES = 10_000

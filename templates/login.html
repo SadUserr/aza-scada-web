@@ -13,7 +13,7 @@
   {% if error %}<div class="err" role="alert">{{ error }}</div>{% endif %}
 
   <label for="id-username">Usuario de estación</label>
-  <input id="id-username" name="username" autocomplete="username" autocorrect="off" autocapitalize="off" spellcheck="false" autofocus>
+  <input id="id-username" name="username" value="{{ username_prev|default:'' }}" autocomplete="username" autocorrect="off" autocapitalize="off" spellcheck="false" autofocus>
 
   <label for="id-password">Contraseña</label>
   <div class="pwd-wrap">
@@ -21,11 +21,38 @@
     <button type="button" class="pwd-toggle" data-pwd-toggle="id-password" aria-pressed="false" aria-label="Mostrar u ocultar contraseña">MOSTRAR</button>
   </div>
 
+  {% if captcha_activo %}
+  <label for="id-captcha">Verificación de seguridad (CAPTCHA)</label>
+  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-block-end:6px">
+    <div id="captcha-box" style="line-height:0">{{ captcha_svg|safe }}</div>
+    <button type="button" class="btn sec sm" id="btn-refresh-captcha" title="Generar un nuevo desafío">↻ Otro</button>
+  </div>
+  <input id="id-captcha" name="captcha" inputmode="numeric" autocomplete="off" placeholder="Escribe el resultado numérico" required>
+  {% endif %}
+
   <button class="btn" type="submit" style="inline-size:100%;margin-block-start:16px">Ingresar</button>
 
   <div style="margin-block-start:14px;padding-block-start:12px;border-block-start:1px solid var(--border-subtle);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:.82rem">
     <a href="{% url 'recuperar' %}">¿Olvidaste tu contraseña?</a>
-    <span class="mono muted" style="font-size:.68rem">ACCESO AUTORIZADO</span>
+    <a href="{% url 'acerca_de' %}" class="muted">Acerca de · v{{ APP_VERSION }}</a>
   </div>
 </form>
+{% endblock %}
+
+{% block js %}
+{% if captcha_activo %}
+<script>
+(function(){
+  const btn = document.getElementById('btn-refresh-captcha');
+  const box = document.getElementById('captcha-box');
+  if (!btn || !box) return;
+  btn.addEventListener('click', async function() {
+    try {
+      const r = await fetch("{% url 'login_captcha_svg' %}?t=" + Date.now(), {cache: 'no-store'});
+      if (r.ok) box.innerHTML = await r.text();
+    } catch (e) {}
+  });
+})();
+</script>
+{% endif %}
 {% endblock %}

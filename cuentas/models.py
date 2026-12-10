@@ -39,12 +39,15 @@ class Usuario(AbstractUser):
 
 
 class ConfiguracionSeguridad(models.Model):
-    """Política editable de bloqueo por intentos fallidos (registro único pk=1)."""
+    """Tabla paramétrica de seguridad editable por el Administrador (registro único pk=1)."""
     MIN_INTENTOS, MAX_INTENTOS = 3, 15
     MIN_BLOQUEO, MAX_BLOQUEO = 1, 120
+    MIN_LOGIN_RL, MAX_LOGIN_RL = 5, 100
 
     max_intentos_fallidos = models.PositiveSmallIntegerField(default=5)
     minutos_bloqueo = models.PositiveSmallIntegerField(default=15)
+    login_rate_limit = models.PositiveSmallIntegerField(default=20)
+    captcha_activo = models.BooleanField(default=True)
     actualizado_en = models.DateTimeField(auto_now=True)
     actualizado_por = models.ForeignKey(
         Usuario, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
@@ -60,6 +63,10 @@ class ConfiguracionSeguridad(models.Model):
                 condition=Q(minutos_bloqueo__gte=1, minutos_bloqueo__lte=120),
                 name="ck_seguridad_min_bloqueo",
             ),
+            models.CheckConstraint(
+                condition=Q(login_rate_limit__gte=5, login_rate_limit__lte=100),
+                name="ck_seguridad_login_rl",
+            ),
         ]
 
     @classmethod
@@ -69,9 +76,14 @@ class ConfiguracionSeguridad(models.Model):
             defaults={
                 "max_intentos_fallidos": getattr(settings, "MAX_INTENTOS_FALLIDOS", 5),
                 "minutos_bloqueo": getattr(settings, "MINUTOS_BLOQUEO", 15),
+                "login_rate_limit": getattr(settings, "LOGIN_RATE_LIMIT", 20),
+                "captcha_activo": True,
             },
         )
         return obj
 
     def __str__(self):
-        return f"Máx. {self.max_intentos_fallidos} intentos / {self.minutos_bloqueo} min bloqueo"
+        return (
+            f"Máx. {self.max_intentos_fallidos} intentos / {self.minutos_bloqueo} min bloqueo · "
+            f"RL {self.login_rate_limit}/min · CAPTCHA {'ON' if self.captcha_activo else 'OFF'}"
+        )

@@ -14,6 +14,10 @@ urlpatterns = [
     path("inspeccion/<int:pk>/", v.detalle, name="detalle"),
     # Supervisor
     path("supervisor/", v.sup_dashboard, name="sup_dashboard"),
+    path("supervisor/alertas-seguridad.json", v.sup_alertas_seguridad_json, name="sup_alertas_seguridad_json"),
+    path("supervisor/alertas-seguridad/<int:pk>/atender/", v.sup_alerta_seguridad_atender, name="sup_alerta_seguridad_atender"),
+    path("supervisor/operadores/", v.sup_operadores, name="sup_operadores"),
+    path("supervisor/operadores/<int:pk>/habilitar/", v.sup_operador_habilitar, name="sup_operador_habilitar"),
     path("supervisor/informe/", v.sup_informe_gestion, name="sup_informe_gestion"),
     path("supervisor/tendencias/", v.sup_tendencias, name="sup_tendencias"),
     path("supervisor/lote/", v.sup_lote, name="sup_lote"),

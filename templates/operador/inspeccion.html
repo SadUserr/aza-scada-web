@@ -78,12 +78,12 @@
             <span class="meta-val" id="h-lote">{{ ultima.lote.codigo }}</span>
           </div>
           <div class="meta-cell">
-            <span class="meta-lbl">Receta aplicada</span>
-            <span class="meta-val" id="h-rec">{{ ultima.receta.nombre|default:"—" }}</span>
+            <span class="meta-lbl">Receta / Rendimiento</span>
+            <span class="meta-val" id="h-rec">{% if ultima.receta %}{{ ultima.receta.nombre }} · {{ ultima.receta.rendimiento_km }} km{% else %}—{% endif %}</span>
           </div>
           <div class="meta-cell">
-            <span class="meta-lbl">Rango permitido</span>
-            <span class="meta-val" id="h-rng">{% if ultima.limite_min != None %}{{ ultima.limite_min }}° – {{ ultima.limite_max }}°{% else %}—{% endif %}</span>
+            <span class="meta-lbl">Rango / Ideal</span>
+            <span class="meta-val" id="h-rng">{% if ultima.limite_min != None %}{{ ultima.limite_min }}°–{{ ultima.limite_max }}°{% if ultima.receta %} (ideal {{ ultima.receta.ideal_calculado }}°){% endif %}{% else %}—{% endif %}</span>
           </div>
           <div class="meta-cell">
             <span class="meta-lbl">Operador inicia lote</span>
@@ -108,12 +108,46 @@
 
     <div class="hero-right">
       <div class="gauge-head">
-        <span>Goniómetro óptico · Disco completo</span>
-        <span>ESCALA 0° – 360°</span>
+        <span>Visualización dual en vivo · Captura óptica + Goniómetro 360°</span>
+        <span>1.660 FPS · HOUGH</span>
+      </div>
+
+      <div style="background:#090d16;border:1px solid #334155;border-radius:var(--radius);padding:10px;margin-block-end:10px;color:#e2e8f0">
+        <div class="mono" style="display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:.68rem;color:#94a3b8;margin-block-end:6px">
+          <span>CAPTURA EN VIVO · <strong id="live-cam-ang" style="color:{% if ultima.estado_nombre == 'Aprobado' %}#34d399{% elif ultima.estado_nombre == 'Rechazado' %}#f87171{% else %}#60a5fa{% endif %}">{{ ultima.angulo|floatformat:1 }}° · {{ ultima.estado_nombre|upper }}</strong></span>
+          <span id="live-cam-meta">CÁMARA ALTA VEL. · PLATO LAMINADOR</span>
+        </div>
+        <div style="display:flex;justify-content:center">
+          <svg id="live-frame-svg" viewBox="0 0 380 210" style="width:100%;max-width:360px;background:radial-gradient(circle at 50% 50%, #1c1917 0%, #090d16 74%);border:1px solid #1e293b;border-radius:4px" role="img" aria-label="Captura óptica en tiempo real del alambrón sobre el plato circular">
+            <defs>
+              <radialGradient id="live-glow-hot" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stop-color="#fef08a" stop-opacity="1"/>
+                <stop offset="45%" stop-color="#f97316" stop-opacity="0.9"/>
+                <stop offset="100%" stop-color="#dc2626" stop-opacity="0"/>
+              </radialGradient>
+            </defs>
+            <line x1="190" y1="14" x2="190" y2="196" stroke="#475569" stroke-width="1" stroke-dasharray="4 3"/>
+            <line x1="78" y1="105" x2="302" y2="105" stroke="#475569" stroke-width="1" stroke-dasharray="4 3"/>
+            <circle cx="190" cy="105" r="78" fill="none" stroke="#991b1b" stroke-width="4" opacity="0.55"/>
+            <circle cx="190" cy="105" r="74" fill="none" stroke="#eab308" stroke-width="1.4" stroke-dasharray="5 3"/>
+            <path id="live-ov-arc" d="" fill="none" stroke="#10b981" stroke-width="6.5" opacity="0.88"/>
+            <line id="live-ov-ray" x1="190" y1="105" x2="264" y2="105" stroke="#34d399" stroke-width="2.2"/>
+            <circle id="live-ov-glow" cx="264" cy="105" r="13" fill="url(#live-glow-hot)"/>
+            <circle id="live-ov-head" cx="264" cy="105" r="4.2" fill="#fef08a" stroke="#ffffff" stroke-width="1.2"/>
+            <circle cx="190" cy="105" r="3.5" fill="#eab308"/>
+            <text x="274" y="108" fill="#e2e8f0" font-family="monospace" font-size="9.5" font-weight="700">0°</text>
+            <text x="184" y="13" fill="#e2e8f0" font-family="monospace" font-size="9.5" font-weight="700">90°</text>
+            <text x="84" y="108" fill="#e2e8f0" font-family="monospace" font-size="9.5" font-weight="700">180°</text>
+            <text x="181" y="205" fill="#e2e8f0" font-family="monospace" font-size="9.5" font-weight="700">270°</text>
+          </svg>
+        </div>
+        <div id="live-cam-path" class="mono" style="font-size:.66rem;color:#94a3b8;margin-block-start:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
+          Ráfaga: {{ ultima.carpeta|default:"En espera de directorio óptico" }}
+        </div>
       </div>
 
       <div class="gauge-stage">
-        <svg id="gauge-svg" role="img" aria-labelledby="gauge-title" viewBox="0 0 360 360" style="max-width:320px">
+        <svg id="gauge-svg" role="img" aria-labelledby="gauge-title" viewBox="0 0 360 360" style="max-width:250px">
           <title id="gauge-title">Goniómetro óptico de disco completo: lectura {{ ultima.angulo|floatformat:1 }} grados</title>
           <circle cx="180" cy="180" r="154" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/>
           <circle cx="180" cy="180" r="140" fill="#f8fafc" stroke="#94a3b8" stroke-width="10"/>
@@ -381,6 +415,44 @@
         if (tolNom) tolNom.textContent = 'NOMINAL: ' + nom.toFixed(1) + '°';
       }
     }
+
+    // Actualiza la captura visual dual (Overlay Hough oscuro 0°–360°) en simultáneo
+    const lvRay = document.getElementById('live-ov-ray');
+    const lvHead = document.getElementById('live-ov-head');
+    const lvGlow = document.getElementById('live-ov-glow');
+    const lvArc = document.getElementById('live-ov-arc');
+    const lvAng = document.getElementById('live-cam-ang');
+    if (lvRay && lvHead && typeof ang === 'number') {
+      const lcx = 190, lcy = 105, lr = 74;
+      const lpt = function(deg, rad) {
+        const rd = (((deg % 360) + 360) % 360) * Math.PI / 180;
+        return [lcx + rad * Math.cos(rd), lcy - rad * Math.sin(rd)];
+      };
+      const [hx, hy] = lpt(ang, lr);
+      const lcol = estado === 'Aprobado' ? '#34d399' : (estado === 'Rechazado' ? '#f87171' : '#60a5fa');
+      lvRay.setAttribute('x2', hx.toFixed(1));
+      lvRay.setAttribute('y2', hy.toFixed(1));
+      lvRay.setAttribute('stroke', lcol);
+      lvHead.setAttribute('cx', hx.toFixed(1));
+      lvHead.setAttribute('cy', hy.toFixed(1));
+      if (lvGlow) { lvGlow.setAttribute('cx', hx.toFixed(1)); lvGlow.setAttribute('cy', hy.toFixed(1)); }
+      if (lvAng) {
+        lvAng.textContent = `${ang.toFixed(1)}° · ${String(estado || '').toUpperCase()}`;
+        lvAng.style.color = lcol;
+      }
+      if (lvArc) {
+        if (hasTol) {
+          const vMin = Math.max(0, minTol);
+          const vMax = Math.min(359.5, Math.max(vMin + 2.5, maxTol));
+          const large = (vMax - vMin) > 180 ? 1 : 0;
+          const [a1, b1] = lpt(vMin, lr);
+          const [a2, b2] = lpt(vMax, lr);
+          lvArc.setAttribute('d', `M ${a1.toFixed(1)},${b1.toFixed(1)} A ${lr},${lr} 0 ${large},0 ${a2.toFixed(1)},${b2.toFixed(1)}`);
+        } else {
+          lvArc.setAttribute('d', '');
+        }
+      }
+    }
   }
 
   initTicks();
@@ -463,8 +535,13 @@
         document.getElementById('h-batch').textContent = u.batch;
         document.getElementById('h-ang').textContent = u.angulo.toFixed(1) + '°';
         document.getElementById('h-lote').textContent = u.lote;
-        document.getElementById('h-rec').textContent = u.receta;
-        document.getElementById('h-rng').textContent = u.min !== null ? `${u.min}° – ${u.max}°` : '—';
+        document.getElementById('h-rec').textContent = u.rendimiento_km ? `${u.receta} · ${u.rendimiento_km} km` : u.receta;
+        document.getElementById('h-rng').textContent = u.min !== null
+          ? `${u.min}°–${u.max}°` + (u.angulo_ideal !== null && u.angulo_ideal !== undefined ? ` (ideal ${u.angulo_ideal}°)` : '')
+          : '—';
+        if (document.getElementById('live-cam-path')) {
+          document.getElementById('live-cam-path').textContent = 'Ráfaga: ' + (u.carpeta || 'Sin directorio óptico');
+        }
         if (document.getElementById('h-op')) document.getElementById('h-op').textContent = u.operador || '—';
         if (document.getElementById('h-op-ini')) document.getElementById('h-op-ini').textContent = u.op_inicio || 'Pendiente';
         document.getElementById('detalle-link').setAttribute('href', `/inspeccion/${u.id}/`);

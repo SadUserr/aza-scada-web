@@ -9,15 +9,18 @@
 <body>
 <a href="#main-content" class="skip-link visually-hidden">Saltar al contenido principal</a>
 {% with cur=request.resolver_match.url_name %}
-{% if user.is_authenticated and cur != 'login' and cur != 'recuperar' %}
+{% if user.is_authenticated and cur != 'login' and cur != 'recuperar' and cur != 'recuperar_confirmar' %}
 <div class="scada-shell">
   <nav id="menu" class="scada-rail" aria-label="Principal">
     <div class="rail-top">
       <div class="rail-brand">
-        <div class="logo">AZA</div>
+        <div class="logo" style="display:inline-flex;align-items:center;gap:5px;padding-inline:8px" title="Aceros AZA S.A.">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><polygon points="12,2 22,20 17.5,20 12,10 6.5,20 2,20" fill="#ffffff"/><rect x="8.5" y="15.5" width="7" height="2.6" fill="#fecaca"/></svg>
+          <span>AZA</span>
+        </div>
         <div class="rail-brand-meta">
-          <span class="rail-brand-title">Línea Trefilado</span>
-          <span class="rail-brand-sub">Aceros AZA · Renca</span>
+          <span class="rail-brand-title">Aceros AZA</span>
+          <span class="rail-brand-sub">Línea Trefilado · Renca</span>
         </div>
       </div>
 
@@ -58,6 +61,10 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
             <span>Informe de gestión</span>
           </a>
+          <a class="rail-link" href="{% url 'sup_operadores' %}" {% if cur == 'sup_operadores' %}aria-current="page"{% endif %}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>
+            <span>Habilitar operadores</span>
+          </a>
         {% elif user.rol_nombre == 'Administrador' %}
           <a class="rail-link" href="{% url 'adm_panel' %}" {% if cur == 'adm_panel' %}aria-current="page"{% endif %}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/></svg>
@@ -66,6 +73,10 @@
           <a class="rail-link" href="{% url 'sup_informe_gestion' %}" {% if cur == 'sup_informe_gestion' %}aria-current="page"{% endif %}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
             <span>Informe de gestión</span>
+          </a>
+          <a class="rail-link" href="{% url 'sup_operadores' %}" {% if cur == 'sup_operadores' %}aria-current="page"{% endif %}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>
+            <span>Habilitar operadores</span>
           </a>
           <a class="rail-link" href="{% url 'adm_usuarios' %}" {% if cur == 'adm_usuarios' %}aria-current="page"{% endif %}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/></svg>
@@ -88,6 +99,10 @@
     </div>
 
     <div class="rail-bottom">
+      <a class="rail-link" href="{% url 'acerca_de' %}" {% if cur == 'acerca_de' %}aria-current="page"{% endif %} style="margin-block-end:6px">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+        <span>Acerca de · v{{ APP_VERSION }}</span>
+      </a>
       <div class="operator-card">
         <span class="operator-lbl">Estación autenticada</span>
         <span class="operator-name">{{ user.nombre_completo|default:user.username }}</span>
@@ -125,7 +140,10 @@
 <div class="auth-shell">
   <header class="auth-topbar">
     <div style="display:flex;align-items:center;gap:10px">
-      <span class="logo">AZA</span>
+      <span class="logo" style="display:inline-flex;align-items:center;gap:5px;padding-inline:8px">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><polygon points="12,2 22,20 17.5,20 12,10 6.5,20 2,20" fill="#ffffff"/><rect x="8.5" y="15.5" width="7" height="2.6" fill="#fecaca"/></svg>
+        <span>AZA</span>
+      </span>
       <div>
         <div style="font-weight:800;font-size:.88rem;letter-spacing:.04em;text-transform:uppercase">Aceros AZA · Planta Renca</div>
         <div style="font-family:var(--font-mono);font-size:.68rem;color:#94a3b8">SISTEMA DE MONITOREO Y TRAZABILIDAD DEL TREFILADO</div>
@@ -139,12 +157,20 @@
         <div class="msg {{ m.tags }}" role="status" aria-live="polite">{{ m }}</div>
       {% endfor %}
       {% block content %}{% endblock %}
-{% if user.is_authenticated and cur != 'login' and cur != 'recuperar' %}
+{% if user.is_authenticated and cur != 'login' and cur != 'recuperar' and cur != 'recuperar_confirmar' %}
     </main>
+    <footer class="no-print" style="padding:10px 24px;border-block-start:1px solid var(--border-subtle);background:var(--surface);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:.76rem;color:var(--muted)">
+      <span><strong>Aceros AZA · SCADA Trefilado</strong> · <span class="mono">v{{ APP_VERSION }}</span> · Elaborado por {{ APP_AUTORES }}</span>
+      <span>Robotic Systems Chile · INACAP · <a href="{% url 'acerca_de' %}">Acerca de</a></span>
+    </footer>
   </div>
 </div>
 {% else %}
   </main>
+  <footer class="no-print" style="padding:10px 24px;border-block-start:1px solid #1e293b;background:#0f172a;color:#94a3b8;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:.76rem">
+    <span><strong style="color:#e2e8f0">Aceros AZA · SCADA Trefilado</strong> · <span class="mono">v{{ APP_VERSION }}</span> · Elaborado por {{ APP_AUTORES }}</span>
+    <span>Robotic Systems Chile · INACAP · <a href="{% url 'acerca_de' %}" style="color:#fca5a5">Acerca de</a></span>
+  </footer>
 </div>
 {% endif %}
 {% endwith %}

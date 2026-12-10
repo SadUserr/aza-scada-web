@@ -294,15 +294,22 @@ def op_ultima_json(request):                                             # actua
     r = RegistroInspeccion.objects.select_related(
         "lote", "lote__operador_inicio", "lote__operador_activo", "receta", "estado", "turno", "operador"
     ).first()
+    m = (r.metricas or {}) if r else {}
     return JsonResponse({
         "ultima": r and {
             "id": r.pk, "codigo": r.codigo, "estado": r.estado.nombre, "angulo": r.angulo,
             "lote": r.lote.codigo, "batch": r.id_batch, "receta": r.receta.nombre if r.receta else "Sin receta",
             "material": f"{r.receta.material} · Ø{r.receta.espesor_mm} mm" if r.receta else "Sin especificación",
+            "rendimiento_km": r.receta.rendimiento_km if r.receta else None,
+            "angulo_ideal": r.receta.ideal_calculado if r.receta else None,
             "turno": r.turno.nombre if r.turno else "—",
             "operador": (r.operador.nombre_completo if r.operador else (r.lote.operador_activo.nombre_completo if r.lote.operador_activo else "—")),
             "op_inicio": r.lote.operador_inicio.nombre_completo if r.lote.operador_inicio else "Pendiente",
-            "confianza": (r.metricas or {}).get("angle_confidence", "ESTÁNDAR"),
+            "confianza": m.get("angle_confidence", "ESTÁNDAR"),
+            "escena": m.get("scene", "oscura"),
+            "frames": m.get("total_frames", 200),
+            "radio": m.get("circle_radius"),
+            "carpeta": r.carpeta,
             "min": r.limite_min, "max": r.limite_max,
             "guia": r.guia_operativa(),
             "hora": timezone.localtime(r.fecha).strftime("%d/%m %H:%M:%S"),
@@ -399,6 +406,8 @@ def sup_dashboard(request):                                              # CU06
         return [(x[campo] or vacio, x["n"]) for x in filas]
 
     rend_ops = _rendimiento_operadores(qs)
+    alertas_seg = list(Alarma.de_seguridad().filter(atendida=False).select_related("usuario", "usuario__rol")[:8])
+    ops_bloqueados = Usuario.objects.filter(rol__nombre=OP, bloqueado_hasta__gt=timezone.now()).count()
     return render(request, "supervisor/dashboard.html", {
         "total": total, "aprobados": aprobados, "rechazados": rechazados, "error": error, "f": f,
         "tasa_ap": round(aprobados * 100 / total, 1) if total else 0,
@@ -410,8 +419,90 @@ def sup_dashboard(request):                                              # CU06
         "rendimiento_operadores": rend_ops,
         "chart_operadores": _chart_eficiencia_operadores(rend_ops),
         "estadistica": _estadistica_proceso(qs),
+        "alertas_seguridad": alertas_seg,
+        "ops_bloqueados": ops_bloqueados,
         "recetas": Receta.objects.all(), "estados": _estados(),
         "turnos": Turno.objects.order_by("id"), "operadores": Usuario.objects.filter(rol__nombre=OP).order_by("username")})
+
+
+@rol_requerido(SUP)
+@require_GET
+def sup_alertas_seguridad_json(request):
+    """Notificaciones en tiempo real de bloqueos e intentos fallidos reiterados para el Supervisor."""
+    alertas = list(Alarma.de_seguridad().filter(atendida=False).select_related("usuario", "usuario__rol")[:8])
+    return JsonResponse({
+        "count": len(alertas),
+        "alertas": [
+            {
+                "id": a.pk,
+                "nivel": a.nivel,
+                "descripcion": a.descripcion,
+                "hora": timezone.localtime(a.fecha).strftime("%d/%m %H:%M:%S"),
+                "usuario_id": a.usuario_id if (a.usuario and a.usuario.rol_nombre == OP) else None,
+                "usuario_nombre": a.usuario.username if a.usuario else None,
+            }
+            for a in alertas
+        ],
+    })
+
+
+@rol_requerido(SUP)
+def sup_operadores(request):
+    """Panel de habilitación y desbloqueo ágil de operadores para el Supervisor de turno."""
+    operadores = Usuario.objects.filter(rol__nombre=OP).order_by("username")
+    alertas_seg = list(Alarma.de_seguridad().filter(atendida=False).select_related("usuario", "usuario__rol")[:20])
+    return render(request, "supervisor/operadores.html", {
+        "operadores": operadores,
+        "alertas_seguridad": alertas_seg,
+    })
+
+
+@rol_requerido(SUP)
+@require_POST
+def sup_operador_habilitar(request, pk):
+    """Permite al Supervisor desbloquear/habilitar en 1 clic solo cuentas con rol Operador."""
+    u = get_object_or_404(Usuario.objects.select_related("rol"), pk=pk)
+    if u.rol_nombre != OP:
+        registrar_auditoria(
+            "Supervisión",
+            "Intento bloqueado de habilitar cuenta no operador",
+            f"Supervisor intentó habilitar a '{u.username}' (rol {u.rol_nombre})",
+            request=request,
+        )
+        return HttpResponse("Acceso denegado: solo puedes habilitar cuentas de Operador.", status=403)
+    u.is_active = True
+    u.intentos_fallidos = 0
+    u.bloqueado_hasta = None
+    u.save(update_fields=["is_active", "intentos_fallidos", "bloqueado_hasta"])
+    Alarma.de_seguridad().filter(usuario=u, atendida=False).update(atendida=True)
+    log.info("supervisor %s habilitó/desbloqueó al operador %s", request.user.username, u.username)
+    registrar_auditoria(
+        "Supervisión",
+        "Habilitación rápida de operador",
+        f"Desbloqueó y habilitó la cuenta de operador '{u.username}' ({u.nombre_completo})",
+        request=request,
+    )
+    messages.success(request, f"Operador '{u.username}' desbloqueado y habilitado para operar.")
+    destino = request.POST.get("next")
+    return redirect(destino if destino in ("sup_dashboard", "sup_operadores") else "sup_operadores")
+
+
+@rol_requerido(SUP)
+@require_POST
+def sup_alerta_seguridad_atender(request, pk):
+    a = get_object_or_404(Alarma.de_seguridad(), pk=pk)
+    if not a.atendida:
+        a.atendida = True
+        a.save(update_fields=["atendida"])
+        registrar_auditoria(
+            "Supervisión",
+            "Alerta de seguridad revisada",
+            f"Marcó revisada la alerta de seguridad #{a.pk}",
+            request=request,
+        )
+        messages.success(request, "Alerta de seguridad marcada como revisada.")
+    destino = request.POST.get("next")
+    return redirect(destino if destino in ("sup_dashboard", "sup_operadores") else "sup_dashboard")
 
 
 @rol_requerido(SUP)
@@ -520,7 +611,7 @@ def sup_informe_gestion(request):                                        # Infor
         .order_by("-fecha_inicio")
     )
 
-    alarmas_qs = Alarma.de_proceso().filter(nivel=Alarma.CRITICA).select_related("lote", "registro")
+    alarmas_qs = Alarma.de_proceso().filter(nivel=Alarma.CRITICA).select_related("lote", "registro", "registro__operador")
     if f["desde"]:
         alarmas_qs = alarmas_qs.filter(fecha__date__gte=f["desde"])
     if f["hasta"]:
@@ -696,12 +787,18 @@ def adm_usuarios(request):                                               # CU10
         registrar_auditoria(
             "Seguridad",
             "Política de bloqueo actualizada",
-            f"Intentos fallidos: {antes_int} → {cfg.max_intentos_fallidos} · Bloqueo: {antes_min} → {cfg.minutos_bloqueo} min",
+            (
+                f"Intentos fallidos: {antes_int} → {cfg.max_intentos_fallidos} · "
+                f"Bloqueo: {antes_min} → {cfg.minutos_bloqueo} min · "
+                f"Rate Limit login: {cfg.login_rate_limit}/min · "
+                f"CAPTCHA: {'ON' if cfg.captcha_activo else 'OFF'}"
+            ),
             request=request,
         )
         messages.success(
             request,
-            f"Política de bloqueo actualizada: máximo {cfg.max_intentos_fallidos} intentos fallidos ({cfg.minutos_bloqueo} min de bloqueo).",
+            f"Política de seguridad actualizada: máximo {cfg.max_intentos_fallidos} intentos fallidos "
+            f"({cfg.minutos_bloqueo} min de bloqueo · RL {cfg.login_rate_limit}/min · CAPTCHA {'activo' if cfg.captcha_activo else 'desactivado'}).",
         )
         return redirect("adm_usuarios")
 
@@ -903,8 +1000,13 @@ def adm_respaldo_json(request):
         "politica_seguridad": {
             "max_intentos_fallidos": cfg.max_intentos_fallidos,
             "minutos_bloqueo": cfg.minutos_bloqueo,
+            "login_rate_limit": cfg.login_rate_limit,
+            "captcha_activo": cfg.captcha_activo,
         },
-        "recetas": list(Receta.objects.values("id", "codigo_letra", "nombre", "espesor_mm", "material", "min_tol", "max_tol", "activo")),
+        "recetas": list(Receta.objects.values(
+            "id", "codigo_letra", "nombre", "espesor_mm", "material",
+            "rendimiento_km", "angulo_ideal", "min_tol", "max_tol", "activo",
+        )),
         "lotes": [
             {
                 "codigo": l.codigo,

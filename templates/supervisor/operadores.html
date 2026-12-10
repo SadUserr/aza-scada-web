@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block title %}Habilitación rápida de operadores{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div class="page-head-meta">
+    <span class="page-kicker">Supervisión de Turno · Continuidad Operacional</span>
+    <h1>Habilitación y desbloqueo de operadores</h1>
+    <div class="muted">Desbloqueo ágil de cuentas de operador y monitoreo de alertas de seguridad de acceso sin detener la línea</div>
+  </div>
+  <div class="page-actions">
+    <a class="btn sec sm" href="{% url 'sup_dashboard' %}">← Volver al Dashboard</a>
+  </div>
+</div>
+
+{% if alertas_seguridad %}
+<section class="card" style="border-inline-start:4px solid var(--bad-accent);background:var(--bad-bg)" aria-labelledby="sec-alerts-h">
+  <div class="card-header" style="border-color:var(--bad-border)">
+    <h2 id="sec-alerts-h" style="color:var(--bad-ink)">⚠ Alertas de seguridad e intentos fallidos pendientes</h2>
+    <span class="tag bad">{{ alertas_seguridad|length }} activa{{ alertas_seguridad|length|pluralize }}</span>
+  </div>
+  <div class="alarm-list">
+    {% for a in alertas_seguridad %}
+    <div class="alarm-row {{ a.nivel }}">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <span class="tag {% if a.nivel == 'critica' %}bad{% else %}warn{% endif %}">
+          {% if a.nivel == 'critica' %}▲ Crítica{% else %}● Aviso{% endif %}
+        </span>
+        <span>{{ a.descripcion }}</span>
+        <span class="mono muted" style="font-size:.75rem">{{ a.fecha|date:"d/m/Y H:i:s" }}</span>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        {% if a.usuario and a.usuario.rol_nombre == 'Operador' %}
+        <form class="sec-form" method="post" action="{% url 'sup_operador_habilitar' a.usuario_id %}">
+          {% csrf_token %}
+          <input type="hidden" name="next" value="sup_operadores">
+          <button class="btn sm" type="submit">Desbloquear operador</button>
+        </form>
+        {% endif %}
+        <form class="sec-form" method="post" action="{% url 'sup_alerta_seguridad_atender' a.pk %}">
+          {% csrf_token %}
+          <input type="hidden" name="next" value="sup_operadores">
+          <button class="btn sec sm" type="submit">Marcar revisada</button>
+        </form>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+<section class="card" aria-labelledby="ops-hab-h">
+  <div class="card-header">
+    <h2 id="ops-hab-h">Nómina de operadores de línea</h2>
+    <span class="telemetry-chip">Alcance: solo rol Operador</span>
+  </div>
+  <div class="table-wrapper" tabindex="0" role="region" aria-label="Estado y habilitación rápida de operadores">
+    <table>
+      <thead>
+        <tr>
+          <th scope="col">Operador</th>
+          <th scope="col">Correo registrado</th>
+          <th scope="col">Estado actual</th>
+          <th scope="col" style="text-align:end">Intentos fallidos</th>
+          <th scope="col">Último acceso</th>
+          <th scope="col">Acción de turno</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for op in operadores %}
+        <tr>
+          <td>
+            <strong>{{ op.username }}</strong>
+            <div class="muted">{{ op.nombre_completo }}</div>
+          </td>
+          <td class="mono">{{ op.email|default:"—" }}</td>
+          <td>
+            {% if not op.is_active %}
+              <span class="tag bad">✕ Desactivado</span>
+            {% elif op.bloqueado %}
+              <span class="tag warn">🔒 Bloqueado hasta {{ op.bloqueado_hasta|date:"H:i" }}</span>
+            {% else %}
+              <span class="tag ok">✓ Habilitado</span>
+            {% endif %}
+          </td>
+          <td class="num">{{ op.intentos_fallidos }}</td>
+          <td class="mono">{{ op.ultimo_acceso|date:"d/m H:i"|default:"—" }}</td>
+          <td>
+            {% if op.bloqueado or not op.is_active or op.intentos_fallidos %}
+              <form class="sec-form" method="post" action="{% url 'sup_operador_habilitar' op.pk %}">
+                {% csrf_token %}
+                <input type="hidden" name="next" value="sup_operadores">
+                <button class="btn sm" type="submit">✓ Desbloquear / Habilitar</button>
+              </form>
+            {% else %}
+              <span class="muted">Operativo</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6" class="muted">No hay operadores registrados.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="muted mt-sm" style="font-size:.82rem">
+    Por separación de funciones (RBAC), el Supervisor puede desbloquear o habilitar cuentas de <strong>Operador</strong> para asegurar continuidad en planta. La creación de cuentas y gestión de roles de Supervisores/Administradores permanece exclusiva del Administrador.
+  </p>
+</section>
+{% endblock %}

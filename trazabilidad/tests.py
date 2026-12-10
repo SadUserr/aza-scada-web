@@ -738,3 +738,97 @@ class PruebasFuncionales(Base):
         r_csv = adm.post("/administracion/lotes/cargar-rafaga/", {"modo": "archivo", "archivo": f_csv})
         self.assertRedirects(r_csv, "/administracion/lotes/", fetch_redirect_response=False)
         self.assertEqual(RegistroInspeccion.objects.filter(lote=self.lote).count(), 5)
+
+    def test_PI51_pie_pagina_version_autoria_y_acerca_de(self):
+        r_login = Client().get("/login/")
+        self.assertContains(r_login, f"v{settings.APP_VERSION}")
+        self.assertContains(r_login, settings.APP_AUTORES)
+        r_about = Client().get("/acerca-de/")
+        self.assertEqual(r_about.status_code, 200)
+        self.assertContains(r_about, settings.APP_AUTORES)
+        self.assertContains(r_about, "Robotic Systems Chile")
+
+    def test_PI52_visualizacion_dual_y_receta_rendimiento_ideal(self):
+        # Ángulo ideal fuera de ventana falla validación
+        with self.assertRaises(Exception):
+            Receta(codigo_letra="E", nombre="MalaIdeal", espesor_mm=6, material="SAE 1008",
+                   rendimiento_km=7.0, angulo_ideal=20.0, min_tol=12.0, max_tol=13.0).full_clean()
+        adm = login("adm")
+        adm.post("/administracion/recetas/", {
+            "codigo_letra": "E", "nombre": "TF-5.5 mm", "espesor_mm": 5.5, "material": "SAE 1008",
+            "rendimiento_km": 8.0, "angulo_ideal": 12.4, "min_tol": 12.0, "max_tol": 13.0,
+        })
+        rec = Receta.objects.get(nombre="TF-5.5 mm")
+        self.assertEqual((rec.rendimiento_km, rec.angulo_ideal), (8.0, 12.4))
+        Lote.objects.create(codigo="LE1", receta=rec, operador_inicio=self.op, operador_activo=self.op)
+        self.api({"lote": "LE1", "id_batch": "BE-1", "angulo": 12.4})
+        op_c = login("op")
+        r_live = op_c.get("/operador/")
+        self.assertContains(r_live, 'id="live-frame-svg"')
+        self.assertContains(r_live, 'id="gauge-svg"')
+        self.assertContains(r_live, "8,0 km")
+        u_json = op_c.get("/operador/ultima.json").json()["ultima"]
+        self.assertEqual((u_json["rendimiento_km"], u_json["angulo_ideal"]), (8.0, 12.4))
+
+    def test_PI53_supervisor_desbloquea_operador_y_recibe_alertas_seguridad(self):
+        c = Client()
+        for _ in range(5):
+            c.post("/login/", {"username": "op", "password": "wrong"})
+        self.op.refresh_from_db()
+        self.assertTrue(self.op.bloqueado)
+        # Se generó alerta de seguridad para Supervisor (y NO visible en alarmas de Operador)
+        self.assertTrue(Alarma.de_seguridad().filter(usuario=self.op, nivel=Alarma.CRITICA, atendida=False).exists())
+        sup = login("sup")
+        self.assertGreaterEqual(sup.get("/supervisor/alertas-seguridad.json").json()["count"], 1)
+        self.assertContains(sup.get("/supervisor/"), "Alertas de seguridad")
+        # Supervisor no puede habilitar a un Administrador (403)
+        self.assertEqual(sup.post(f"/supervisor/operadores/{self.adm.pk}/habilitar/").status_code, 403)
+        # Supervisor desbloquea rápidamente al Operador
+        r_hab = sup.post(f"/supervisor/operadores/{self.op.pk}/habilitar/", {"next": "sup_operadores"})
+        self.assertRedirects(r_hab, "/supervisor/operadores/", fetch_redirect_response=False)
+        self.op.refresh_from_db()
+        self.assertFalse(self.op.bloqueado)
+        self.assertFalse(Alarma.de_seguridad().filter(usuario=self.op, atendida=False).exists())
+        # Operador ya puede iniciar sesión nuevamente
+        self.assertRedirects(c.post("/login/", {"username": "op", "password": CLAVE}), "/", fetch_redirect_response=False)
+
+    def test_PI54_captcha_offline_login(self):
+        with self.settings(CAPTCHA_ENABLED=True):
+            c = Client()
+            r_get = c.get("/login/")
+            self.assertContains(r_get, 'id="id-captcha"')
+            ans = c.session.get("login_captcha_ans")
+            self.assertTrue(ans and ans.isdigit())
+            # Respuesta incorrecta rechaza login
+            r_bad = c.post("/login/", {"username": "op", "password": CLAVE, "captcha": "999"})
+            self.assertContains(r_bad, "Verificación CAPTCHA incorrecta")
+            # Refrescar vía endpoint SVG genera nueva respuesta
+            r_svg = c.get("/login/captcha.svg")
+            self.assertEqual(r_svg.status_code, 200)
+            self.assertIn("image/svg+xml", r_svg["Content-Type"])
+            ans2 = c.session.get("login_captcha_ans")
+            # Respuesta correcta permite ingreso
+            r_ok = c.post("/login/", {"username": "op", "password": CLAVE, "captcha": ans2})
+            self.assertRedirects(r_ok, "/", fetch_redirect_response=False)
+
+    def test_PI55_login_rate_limit_y_tabla_parametrica(self):
+        adm = login("adm")
+        adm.post("/administracion/usuarios/", {
+            "accion": "seguridad", "max_intentos_fallidos": 5, "minutos_bloqueo": 10,
+            "login_rate_limit": 5, "captcha_activo": "",
+        })
+        cfg = ConfiguracionSeguridad.actual()
+        self.assertEqual((cfg.login_rate_limit, cfg.captcha_activo), (5, False))
+        cache.clear()
+        c = Client()
+        codes = [c.post("/login/", {"username": "noexiste", "password": "x"}).status_code for _ in range(6)]
+        self.assertEqual(codes[-1], 429)
+        self.assertTrue(Alarma.de_seguridad().filter(nivel=Alarma.CRITICA, descripcion__icontains="fuerza bruta").exists())
+
+    def test_PI56_columna_operador_en_alarmas_informe(self):
+        self.lote.operador_activo = self.op
+        self.lote.save(update_fields=["operador_activo"])
+        self.api({"lote": "L1", "id_batch": "INF-RECH-1", "angulo": 14.9})
+        r = login("sup").get("/supervisor/informe/")
+        self.assertContains(r, '<th scope="col">Operador</th>')
+        self.assertContains(r, self.op.nombre_completo)

@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}Acerca de{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div class="page-head-meta">
+    <span class="page-kicker">Aceros AZA S.A. · Robotic Systems Chile · INACAP API_2</span>
+    <h1>Acerca del Sistema SCADA de Trefilado</h1>
+    <div class="muted">Información de versión, equipo desarrollador, alcance industrial y controles de seguridad</div>
+  </div>
+  <div class="page-actions">
+    <span class="telemetry-chip ok">Versión {{ APP_VERSION }}</span>
+    {% if user.is_authenticated %}
+      <a class="btn sec sm" href="{% url 'home' %}">← Volver al panel</a>
+    {% else %}
+      <a class="btn sec sm" href="{% url 'login' %}">← Volver al acceso</a>
+    {% endif %}
+  </div>
+</div>
+
+<div class="grid g2">
+  <section class="card">
+    <div class="card-header">
+      <h2>Identificación y autoría</h2>
+      <span class="tag info">v{{ APP_VERSION }}</span>
+    </div>
+    <div class="meta-matrix">
+      <div class="meta-cell">
+        <span class="meta-lbl">Aplicación</span>
+        <span class="meta-val">AZA SCADA · Trazabilidad del Trefilado</span>
+      </div>
+      <div class="meta-cell">
+        <span class="meta-lbl">Versión vigente</span>
+        <span class="meta-val mono">v{{ APP_VERSION }} ({{ APP_ANIO }})</span>
+      </div>
+      <div class="meta-cell">
+        <span class="meta-lbl">Equipo desarrollador</span>
+        <span class="meta-val">{{ APP_AUTORES }}</span>
+      </div>
+      <div class="meta-cell">
+        <span class="meta-lbl">Institución</span>
+        <span class="meta-val">INACAP · Sede Santiago Centro (API_2)</span>
+      </div>
+      <div class="meta-cell">
+        <span class="meta-lbl">Cliente industrial</span>
+        <span class="meta-val">Aceros AZA S.A. — Planta Renca</span>
+      </div>
+      <div class="meta-cell">
+        <span class="meta-lbl">Integrador tecnológico</span>
+        <span class="meta-val">Robotic Systems Chile (Nodo APP-AZA / Jetson)</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-header">
+      <h2>Arquitectura y estándares aplicados</h2>
+      <span class="tag ok">PRODUCCIÓN</span>
+    </div>
+    <ul style="margin:0;padding-inline-start:18px;display:flex;flex-direction:column;gap:6px;font-size:.9rem">
+      <li><strong>Visualización dual en vivo (0°–360°):</strong> captura óptica del alambrón (overlay Hough) junto al goniómetro angular y guía de decisión (<em>Adelantar / Mantener / Retrasar batch</em>).</li>
+      <li><strong>Trazabilidad semántica e inmutable:</strong> lotes <code>&lt;LETRA&gt;-&lt;AAAAMMDD&gt;-&lt;NN&gt;</code>, snapshot congelado de tolerancias, integridad referencial <code>ON DELETE PROTECT</code> y auditoría completa.</li>
+      <li><strong>Control estadístico y reportes:</strong> media (μ), desviación estándar (σ), índices <code>Cp</code>/<code>Cpk</code>, alarma automática de deriva tras 3 rechazos consecutivos, gráfico de eficiencia por usuario e informe imprimible/PDF.</li>
+      <li><strong>Seguridad industrial parametrizable:</strong> PBKDF2-HMAC-SHA256 (600.000 it.), CAPTCHA offline, Rate Limiting en login y API, recuperación vía correo, tabla paramétrica de seguridad ({{ cfg_seguridad.max_intentos_fallidos }} intentos / {{ cfg_seguridad.minutos_bloqueo }} min) y desbloqueo ágil de operadores por Supervisor.</li>
+    </ul>
+  </section>
+</div>
+{% endblock %}

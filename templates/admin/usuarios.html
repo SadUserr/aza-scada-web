@@ -139,8 +139,8 @@
       {% csrf_token %}
       <input type="hidden" name="accion" value="seguridad">
       <div class="card-header">
-        <h2>Política de bloqueo de acceso</h2>
-        <span class="tag info">SEGURIDAD</span>
+        <h2>Tabla paramétrica de seguridad</h2>
+        <span class="tag info">SIN VALORES FIJOS</span>
       </div>
       {{ seg_form.non_field_errors }}
 
@@ -148,17 +148,26 @@
       {{ seg_form.max_intentos_fallidos }}
       {{ seg_form.max_intentos_fallidos.errors }}
 
-      <label for="{{ seg_form.minutos_bloqueo.id_for_label }}">Minutos de bloqueo temporal (1 – 120)</label>
+      <label for="{{ seg_form.minutos_bloqueo.id_for_label }}">Tiempo de espera / bloqueo en minutos (1 – 120)</label>
       {{ seg_form.minutos_bloqueo }}
       {{ seg_form.minutos_bloqueo.errors }}
 
+      <label for="{{ seg_form.login_rate_limit.id_for_label }}">Rate Limit de inicio de sesión (intentos/min por IP, 5 – 100)</label>
+      {{ seg_form.login_rate_limit }}
+      {{ seg_form.login_rate_limit.errors }}
+
+      <label style="display:flex;align-items:center;gap:8px;margin-block-start:10px;cursor:pointer;font-weight:600">
+        {{ seg_form.captcha_activo }}
+        <span>Exigir CAPTCHA offline en inicio de sesión</span>
+      </label>
+
       <p class="muted mt-sm" style="font-size:.82rem">
-        Vigente actualmente: <strong>{{ cfg_seguridad.max_intentos_fallidos }} intentos</strong> / <strong>{{ cfg_seguridad.minutos_bloqueo }} min</strong>.
+        Vigente: <strong>{{ cfg_seguridad.max_intentos_fallidos }} intentos</strong> · <strong>{{ cfg_seguridad.minutos_bloqueo }} min</strong> · RL <strong>{{ cfg_seguridad.login_rate_limit }}/min</strong> · CAPTCHA <strong>{% if cfg_seguridad.captcha_activo %}ON{% else %}OFF{% endif %}</strong>.
         {% if cfg_seguridad.actualizado_por %}
           <br>Último cambio por <strong>{{ cfg_seguridad.actualizado_por.username }}</strong> ({{ cfg_seguridad.actualizado_en|date:"d/m/Y H:i" }}).
         {% endif %}
       </p>
-      <button class="btn dark mt-md" type="submit" style="inline-size:100%">Guardar política de intentos</button>
+      <button class="btn dark mt-md" type="submit" style="inline-size:100%">Guardar parámetros de seguridad</button>
     </form>
   </div>
 </div>

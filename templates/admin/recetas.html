@@ -21,9 +21,9 @@
           <tr>
             <th scope="col">Letra</th>
             <th scope="col">Receta</th>
-            <th scope="col">Espesor / Material</th>
-            <th scope="col" style="text-align:end">Mín</th>
-            <th scope="col" style="text-align:end">Máx</th>
+            <th scope="col">Espesor / Material / Rend.</th>
+            <th scope="col" style="text-align:end">Ideal</th>
+            <th scope="col" style="text-align:end">Ventana</th>
             <th scope="col" style="text-align:end">Lotes</th>
             <th scope="col">Estado</th>
             <th scope="col">Acciones</th>
@@ -34,9 +34,9 @@
           <tr>
             <td class="mono"><span class="tag info">{{ r.codigo_letra }}</span></td>
             <td><strong>{{ r.nombre }}</strong></td>
-            <td class="mono">Ø {{ r.espesor_mm }} mm · {{ r.material }}</td>
-            <td class="num">{{ r.min_tol }}°</td>
-            <td class="num">{{ r.max_tol }}°</td>
+            <td class="mono">Ø {{ r.espesor_mm }} mm · {{ r.material }} · <strong>{{ r.rendimiento_km }} km</strong></td>
+            <td class="num"><strong>{{ r.ideal_calculado }}°</strong></td>
+            <td class="num">{{ r.min_tol }}° – {{ r.max_tol }}°</td>
             <td class="num">{{ r.n }}</td>
             <td>
               <span class="tag {% if r.activo %}ok{% else %}bad{% endif %}">
@@ -100,6 +100,19 @@
         <label for="{{ form.material.id_for_label }}">Grado de acero</label>
         {{ form.material }}
         {{ form.material.errors }}
+      </div>
+    </div>
+
+    <div class="grid g2">
+      <div>
+        <label for="{{ form.rendimiento_km.id_for_label }}">Rendimiento palanquilla (km)</label>
+        {{ form.rendimiento_km }}
+        {{ form.rendimiento_km.errors }}
+      </div>
+      <div>
+        <label for="{{ form.angulo_ideal.id_for_label }}">Ángulo ideal (°) (opcional = centro)</label>
+        {{ form.angulo_ideal }}
+        {{ form.angulo_ideal.errors }}
       </div>
     </div>
 

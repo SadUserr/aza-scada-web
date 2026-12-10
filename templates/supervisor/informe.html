@@ -270,6 +270,7 @@
           <tr>
             <th scope="col">Fecha / Hora</th>
             <th scope="col">Lote</th>
+            <th scope="col">Operador</th>
             <th scope="col">Inspección</th>
             <th scope="col">Descripción de la desviación</th>
           </tr>
@@ -279,11 +280,12 @@
           <tr>
             <td class="mono">{{ a.fecha|date:"d/m/Y H:i:s" }}</td>
             <td class="mono">{{ a.lote.codigo|default:"—" }}</td>
+            <td>{% if a.registro and a.registro.operador %}{{ a.registro.operador.nombre_completo|default:a.registro.operador.username }}{% else %}—{% endif %}</td>
             <td class="mono">{% if a.registro %}<strong>{{ a.registro.codigo }}</strong>{% else %}—{% endif %}</td>
             <td>{{ a.descripcion }}</td>
           </tr>
           {% empty %}
-          <tr><td colspan="4" class="muted">Sin alarmas críticas registradas en el período filtrado.</td></tr>
+          <tr><td colspan="5" class="muted">Sin alarmas críticas registradas en el período filtrado.</td></tr>
           {% endfor %}
         </tbody>
       </table>
@@ -291,7 +293,7 @@
   </section>
 
   <footer class="report-footer">
-    <span>Documento generado automáticamente por el Sistema Web de Trazabilidad Aceros AZA · Planta Renca</span>
+    <span>Aceros AZA · SCADA Trefilado v{{ APP_VERSION }} · Elaborado por {{ APP_AUTORES }}</span>
     <span class="mono">{{ emitido_en|date:"Y-m-d H:i" }} · {{ user.username }}</span>
   </footer>
 </article>
