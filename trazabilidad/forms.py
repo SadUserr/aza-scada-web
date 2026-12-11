@@ -51,10 +51,17 @@ class LoteForm(forms.ModelForm):
 
     def save(self, commit=True):
         inst = super().save(commit=False)
-        if not inst.codigo:
-            inst.codigo = Lote.generar_codigo(inst.receta)
         if inst.operador_inicio and not inst.operador_activo:
             inst.operador_activo = inst.operador_inicio
+        if not inst.codigo:
+            if commit:
+                return Lote.crear_con_codigo_seguro(
+                    inst.receta,
+                    operador_inicio=inst.operador_inicio,
+                    operador_activo=inst.operador_activo,
+                    cantidad=inst.cantidad,
+                )
+            inst.codigo = Lote.generar_codigo(inst.receta)
         if commit:
             inst.save()
         return inst
@@ -128,3 +135,13 @@ class ObservacionForm(forms.ModelForm):
 
 class TokenForm(forms.Form):
     nombre = forms.CharField(max_length=100, label="Estación de captura (ej. Cámara línea 1, Nodo Jetson)")
+    dias_vigencia = forms.IntegerField(
+        min_value=1,
+        max_value=365,
+        initial=90,
+        required=False,
+        label="Vigencia antes de rotación (días)",
+    )
+
+    def clean_dias_vigencia(self):
+        return self.cleaned_data.get("dias_vigencia") or 90

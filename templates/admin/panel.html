@@ -126,6 +126,45 @@
 
 {% include "_chart_eficiencia.html" with chart_titulo="Comparación de eficiencia de usuarios (últimos 7 días)" %}
 
+<section class="card" aria-labelledby="adm-insp-h">
+  <div class="card-header">
+    <h2 id="adm-insp-h">Últimas inspecciones — Revisión y aprobación/rechazo administrativo</h2>
+    <span class="telemetry-chip">Auditado con justificación obligatoria</span>
+  </div>
+  <div class="table-wrapper" tabindex="0" role="region" aria-label="Últimas inspecciones para revisión administrativa">
+    <table>
+      <thead>
+        <tr>
+          <th scope="col">Código</th>
+          <th scope="col">Fecha / Hora</th>
+          <th scope="col">Lote</th>
+          <th scope="col">Operador</th>
+          <th scope="col" style="text-align:end">Ángulo</th>
+          <th scope="col">Estado</th>
+          <th scope="col">Revisión</th>
+          <th scope="col">Acción</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in inspecciones_recientes %}
+        <tr>
+          <td class="mono"><strong>{{ r.codigo }}</strong></td>
+          <td class="mono">{{ r.fecha|date:"d/m/Y H:i" }}</td>
+          <td class="mono">{{ r.lote.codigo }}</td>
+          <td>{{ r.operador.nombre_completo|default:"—" }}</td>
+          <td class="num">{{ r.angulo|floatformat:2 }}°</td>
+          <td>{% include "_estado.html" with estado=r.estado_nombre %}</td>
+          <td class="mono muted">{% if r.revisado_por %}✓ {{ r.revisado_por.username }}{% else %}Automático{% endif %}</td>
+          <td><a class="btn sec sm" href="{% url 'detalle' r.pk %}">Revisar / Decidir →</a></td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="8" class="muted">Sin inspecciones registradas aún.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
 <section class="card" aria-labelledby="audit-title">
   <div class="card-header">
     <h2 id="audit-title">Bitácora de auditoría — Qué usuario hizo cada acción</h2>

@@ -11,14 +11,59 @@
     <div class="muted">Capturado el {{ r.fecha|date:"d/m/Y H:i:s" }} · Turno {{ r.turno.nombre|default:"—" }}</div>
   </div>
   <div class="page-actions">
-    <span class="telemetry-chip">🔒 Registro protegido contra edición/borrado</span>
+    <span class="telemetry-chip">🔒 Medición original inmutable · Revisión auditada</span>
     {% if user.rol_nombre == 'Operador' %}
       <a class="btn sec sm" href="{% url 'op_inspeccion' %}">← Volver a línea</a>
+    {% elif user.rol_nombre == 'Administrador' %}
+      <a class="btn sec sm" href="{% url 'adm_panel' %}">← Volver a panel y auditoría</a>
     {% else %}
       <a class="btn sec sm" href="{% url 'sup_dashboard' %}">← Volver a dashboard</a>
     {% endif %}
   </div>
 </div>
+
+{% if r.revisado_por %}
+<section class="card" style="border-inline-start:4px solid var(--info-accent);background:var(--info-bg)" aria-label="Decisión administrativa registrada">
+  <div class="card-header" style="border-color:var(--border-subtle)">
+    <span class="card-title">✓ Revisión administrativa registrada</span>
+    <span class="mono muted">{{ r.fecha_revision|date:"d/m/Y H:i:s" }}</span>
+  </div>
+  <p style="margin:0;font-size:.9rem">
+    Responsable: <strong>{{ r.revisado_por.nombre_completo|default:r.revisado_por.username }}</strong> ({{ r.revisado_por.username }}) ·
+    Veredicto original: <strong>{{ r.estado_original.nombre|default:"—" }}</strong> → Decisión vigente: <strong>{{ r.estado_nombre }}</strong>.<br>
+    <strong>Justificación:</strong> {{ r.justificacion_revision }}
+  </p>
+</section>
+{% endif %}
+
+{% if user.rol_nombre == 'Administrador' %}
+<section class="card" aria-labelledby="adm-dec-h">
+  <div class="card-header">
+    <h2 id="adm-dec-h">Aprobación o rechazo administrativo (auditado)</h2>
+    <span class="tag info">ADMINISTRADOR</span>
+  </div>
+  <form method="post" action="{% url 'adm_inspeccion_decision' r.pk %}">
+    {% csrf_token %}
+    <div class="grid g2">
+      <div>
+        <label for="id-decision">Decisión de calidad</label>
+        <select id="id-decision" name="decision" required>
+          <option value="Aprobado" {% if r.estado_nombre == 'Aprobado' %}selected{% endif %}>✓ Aprobar inspección</option>
+          <option value="Rechazado" {% if r.estado_nombre == 'Rechazado' %}selected{% endif %}>✕ Rechazar inspección</option>
+        </select>
+      </div>
+      <div>
+        <label for="id-justif">Justificación técnica obligatoria (mín. 10 caracteres)</label>
+        <input id="id-justif" name="justificacion" minlength="10" maxlength="500" placeholder="Ej. Verificación física en línea confirmó rollo dentro de especificación." required>
+      </div>
+    </div>
+    <p class="muted mt-sm" style="font-size:.8rem">
+      El ángulo medido ({{ r.angulo }}°) y los límites congelados permanecen inmutables. La decisión queda registrada con usuario, fecha, hora y justificación en auditoría y bitácora.
+    </p>
+    <button class="btn dark mt-sm" type="submit">Registrar decisión auditada</button>
+  </form>
+</section>
+{% endif %}
 
 <div class="grid g2">
   <section class="card">

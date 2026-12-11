@@ -1,11 +1,11 @@
 """Entidades del modelo de datos del informe (apartado 6.2) – ROL y USUARIO viven en `cuentas`."""
 import hashlib
 import secrets
-from datetime import time
+from datetime import time, timedelta
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import IntegrityError, models, transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -99,6 +99,20 @@ class Lote(models.Model):
             n += 1
         return f"{prefijo}{n:02d}"
 
+    @classmethod
+    def crear_con_codigo_seguro(cls, receta, **kwargs):
+        """Crea un lote con código correlativo resistente a concurrencia (reintento atómico ante colisión)."""
+        fecha = kwargs.get("fecha_inicio")
+        ultimo_err = None
+        for _ in range(15):
+            cod = cls.generar_codigo(receta, fecha=fecha)
+            try:
+                with transaction.atomic():
+                    return cls.objects.create(codigo=cod, receta=receta, **kwargs)
+            except IntegrityError as exc:
+                ultimo_err = exc
+        raise ultimo_err or IntegrityError("No fue posible asignar un código correlativo único.")
+
     @property
     def abierto(self):
         return self.fecha_fin is None
@@ -150,6 +164,13 @@ class RegistroInspeccion(models.Model):
     operador = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT)
     carpeta = models.CharField(max_length=255, blank=True, default="")   # ruta a las imágenes de la ráfaga
     metricas = models.JSONField(null=True, blank=True)                   # dato semiestructurado (5.6)
+    # Trazabilidad de revisión / reclasificación administrativa (conservando veredicto original)
+    estado_original = models.ForeignKey(EstadoInspeccion, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    revisado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="inspecciones_revisadas"
+    )
+    fecha_revision = models.DateTimeField(null=True, blank=True)
+    justificacion_revision = models.TextField(max_length=500, blank=True, default="")
 
     class Meta:
         constraints = [
@@ -160,6 +181,8 @@ class RegistroInspeccion(models.Model):
             models.Index(fields=["fecha"], name="idx_inspeccion_fecha"),
             models.Index(fields=["lote", "fecha"], name="idx_inspeccion_lote"),
             models.Index(fields=["estado"], name="idx_inspeccion_estado"),
+            models.Index(fields=["estado", "fecha"], name="idx_inspeccion_estado_fecha"),
+            models.Index(fields=["operador", "fecha"], name="idx_inspeccion_op_fecha"),
         ]
         ordering = ["-fecha", "-id"]
 
@@ -253,22 +276,48 @@ class Alarma(models.Model):
 
 
 class TokenApi(models.Model):
-    """Tabla TOKEN_API (6.2.8)."""
+    """Tabla TOKEN_API (6.2.8) con soporte de expiración y rotación periódica."""
+    DIAS_VIGENCIA_DEFECTO = 90
     nombre = models.CharField(max_length=100)
     token_hash = models.CharField(max_length=255, unique=True)   # el token en claro se muestra una sola vez
     activo = models.BooleanField(default=True)
     fecha_creacion = models.DateTimeField(auto_now_add=True)
+    fecha_expiracion = models.DateTimeField(null=True, blank=True)
     creado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+
+    @property
+    def expirado(self) -> bool:
+        return bool(self.fecha_expiracion and self.fecha_expiracion <= timezone.now())
+
+    @property
+    def vigente(self) -> bool:
+        return bool(self.activo and not self.expirado)
+
+    @property
+    def dias_restantes(self):
+        if not self.fecha_expiracion:
+            return None
+        delta = self.fecha_expiracion - timezone.now()
+        return max(0, delta.days + (1 if delta.seconds > 0 and delta.days >= 0 else 0))
 
     @staticmethod
     def hash(token: str) -> str:
         return hashlib.sha256(token.encode()).hexdigest()   # token aleatorio de 256 bits: SHA-256 basta
 
     @classmethod
-    def crear(cls, nombre, creado_por):
+    def crear(cls, nombre, creado_por, dias_vigencia=DIAS_VIGENCIA_DEFECTO):
         token = secrets.token_urlsafe(32)
-        obj = cls.objects.create(nombre=nombre, token_hash=cls.hash(token), creado_por=creado_por)
+        exp = timezone.now() + timedelta(days=int(dias_vigencia)) if dias_vigencia else None
+        obj = cls.objects.create(nombre=nombre, token_hash=cls.hash(token), creado_por=creado_por, fecha_expiracion=exp)
         return obj, token
+
+    @classmethod
+    def rotar(cls, anterior, creado_por, dias_vigencia=DIAS_VIGENCIA_DEFECTO):
+        """Revoca atómicamente el token previo y emite uno nuevo vigente para la misma estación."""
+        with transaction.atomic():
+            anterior.activo = False
+            anterior.save(update_fields=["activo"])
+            return cls.crear(anterior.nombre, creado_por, dias_vigencia=dias_vigencia)
 
 
 class RegistroAuditoria(models.Model):

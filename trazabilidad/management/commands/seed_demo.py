@@ -30,9 +30,18 @@ def metricas_demo(i, angulo):
 
 
 class Command(BaseCommand):
-    help = "Carga datos de ejemplo realistas de los 3 turnos y operadores (solo desarrollo)."
+    help = "Carga datos de ejemplo realistas de los 3 turnos y operadores (solo desarrollo). Usa --cantidad N."
+
+    def add_arguments(self, parser):
+        parser.add_argument(
+            "--cantidad",
+            type=int,
+            default=120,
+            help="Cantidad de inspecciones de demostración a generar (por defecto 120; admite hasta 50000).",
+        )
 
     def handle(self, *a, **kw):
+        cantidad = max(1, min(50_000, int(kw.get("cantidad") or 120)))
         for n in (Rol.OPERADOR, Rol.SUPERVISOR, Rol.ADMINISTRADOR):
             Rol.objects.get_or_create(nombre=n)
         r6, _ = Receta.objects.get_or_create(
@@ -129,35 +138,49 @@ class Command(BaseCommand):
         turnos = list(Turno.objects.all())
         turno_op = {"Mañana": ops["operador1"], "Tarde": ops["operador2"], "Noche": ops["operador3"]}
 
+        l0 = Lote.objects.get(codigo="LT-DEMO-00")
+        existentes = set(
+            RegistroInspeccion.objects.filter(lote__in=[l0, l1]).values_list("lote_id", "id_batch")
+        )
         random.seed(7)
-        for i in range(1, 41):
-            # Repartir a lo largo de las últimas 24 horas para poblar los 3 turnos y 3 operadores
-            dt = ahora - timedelta(minutes=(41 - i) * 35)
+        lote_corte = max(10, cantidad // 4)
+        paso_min = max(1, int((7 * 24 * 60) / max(cantidad, 1)))
+        nuevos = []
+        for i in range(1, cantidad + 1):
+            # Repartir a lo largo de los últimos 7 días para poblar los 3 turnos, 3 operadores e informes
+            dt = ahora - timedelta(minutes=(cantidad + 1 - i) * paso_min)
             h = timezone.localtime(dt).time()
             turno = next((t for t in turnos if t.incluye(h)), None)
             op = turno_op.get(turno.nombre, ops["operador1"]) if turno else ops["operador1"]
-            lote_obj = l1 if i > 10 else Lote.objects.get(codigo="LT-DEMO-00")
+            lote_obj = l1 if i > lote_corte else l0
             rec = lote_obj.receta
-            ang = round(random.gauss((rec.min_tol + rec.max_tol) / 2, 0.45), 2)
-            ang = max(0.0, min(180.0, ang))
+            ang = round(random.gauss(rec.ideal_calculado, 0.45), 2)
+            ang = max(0.0, min(360.0, ang))
             est_name = RegistroInspeccion.APROBADO if (rec.min_tol <= ang <= rec.max_tol) else RegistroInspeccion.RECHAZADO
-            batch_id = f"{lote_obj.codigo}-B{i:03d}"
-            RegistroInspeccion.objects.get_or_create(
-                lote=lote_obj,
-                id_batch=batch_id,
-                defaults={
-                    "fecha": dt,
-                    "angulo": ang,
-                    "receta": rec,
-                    "limite_min": rec.min_tol,
-                    "limite_max": rec.max_tol,
-                    "estado": estados[est_name],
-                    "turno": turno,
-                    "operador": op,
-                    "carpeta": f"RESULTADOS/{dt:%Y-%m-%d}/{batch_id}",
-                    "metricas": metricas_demo(i, ang),
-                },
+            batch_id = f"{lote_obj.codigo}-B{i:05d}" if cantidad > 999 else f"{lote_obj.codigo}-B{i:03d}"
+            if (lote_obj.pk, batch_id) in existentes:
+                continue
+            nuevos.append(
+                RegistroInspeccion(
+                    lote=lote_obj,
+                    id_batch=batch_id,
+                    fecha=dt,
+                    angulo=ang,
+                    receta=rec,
+                    limite_min=rec.min_tol,
+                    limite_max=rec.max_tol,
+                    estado=estados[est_name],
+                    turno=turno,
+                    operador=op,
+                    carpeta=f"RESULTADOS/{dt:%Y-%m-%d}/{batch_id}",
+                    metricas=metricas_demo(i, ang) if cantidad <= 1000 else {"angle_confidence": "ALTA", "origen": "benchmark"},
+                )
             )
+            if len(nuevos) >= 2000:
+                RegistroInspeccion.objects.bulk_create(nuevos, ignore_conflicts=True)
+                nuevos.clear()
+        if nuevos:
+            RegistroInspeccion.objects.bulk_create(nuevos, ignore_conflicts=True)
 
         if not RegistroAuditoria.objects.exists():
             RegistroAuditoria.objects.create(

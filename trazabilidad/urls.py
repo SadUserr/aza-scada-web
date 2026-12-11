@@ -12,6 +12,7 @@ urlpatterns = [
     path("operador/alarmas/", v.op_alarmas, name="op_alarmas"),
     path("operador/alarmas/<int:pk>/atender/", v.op_alarma_atender, name="op_alarma_atender"),
     path("inspeccion/<int:pk>/", v.detalle, name="detalle"),
+    path("inspeccion/<int:pk>/decision/", v.adm_inspeccion_decision, name="adm_inspeccion_decision"),
     # Supervisor
     path("supervisor/", v.sup_dashboard, name="sup_dashboard"),
     path("supervisor/alertas-seguridad.json", v.sup_alertas_seguridad_json, name="sup_alertas_seguridad_json"),
@@ -36,5 +37,6 @@ urlpatterns = [
     path("administracion/lotes/<int:pk>/eliminar/", v.adm_lote_eliminar, name="adm_lote_eliminar"),
     path("administracion/tokens/", v.adm_tokens, name="adm_tokens"),
     path("administracion/tokens/<int:pk>/revocar/", v.adm_token_revocar, name="adm_token_revocar"),
+    path("administracion/tokens/<int:pk>/rotar/", v.adm_token_rotar, name="adm_token_rotar"),
     path("administracion/respaldo/", v.adm_respaldo_json, name="adm_respaldo_json"),
 ]

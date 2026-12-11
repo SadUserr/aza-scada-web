@@ -32,32 +32,52 @@
         <thead>
           <tr>
             <th scope="col">Estación / Cliente óptico</th>
-            <th scope="col">Fecha emisión</th>
+            <th scope="col">Emisión / Expiración</th>
             <th scope="col">Emitido por</th>
             <th scope="col">Estado</th>
-            <th scope="col">Acción</th>
+            <th scope="col">Acciones</th>
           </tr>
         </thead>
         <tbody>
           {% for t in tokens %}
           <tr>
             <td><strong>{{ t.nombre }}</strong></td>
-            <td class="mono">{{ t.fecha_creacion|date:"d/m/Y H:i" }}</td>
+            <td class="mono">
+              {{ t.fecha_creacion|date:"d/m/Y H:i" }}
+              <div class="muted" style="font-size:.72rem">
+                {% if t.fecha_expiracion %}
+                  Vence: {{ t.fecha_expiracion|date:"d/m/Y" }}{% if t.vigente %} ({{ t.dias_restantes }} d){% endif %}
+                {% else %}
+                  Sin vencimiento
+                {% endif %}
+              </div>
+            </td>
             <td class="mono">{{ t.creado_por }}</td>
             <td>
-              <span class="tag {% if t.activo %}ok{% else %}bad{% endif %}">
-                {% if t.activo %}✓ Activo{% else %}✕ Revocado{% endif %}
-              </span>
+              {% if not t.activo %}
+                <span class="tag bad">✕ Revocado</span>
+              {% elif t.expirado %}
+                <span class="tag warn">⏱ Expirado</span>
+              {% else %}
+                <span class="tag ok">✓ Vigente</span>
+              {% endif %}
             </td>
             <td>
-              {% if t.activo %}
-                <form class="sec-form" method="post" action="{% url 'adm_token_revocar' t.pk %}">
-                  {% csrf_token %}
-                  <button class="link" type="submit">Revocar</button>
-                </form>
-              {% else %}
-                <span class="muted">Inhabilitado</span>
-              {% endif %}
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+                {% if t.activo %}
+                  <form class="sec-form" method="post" action="{% url 'adm_token_rotar' t.pk %}">
+                    {% csrf_token %}
+                    <button class="link" type="submit">↻ Rotar</button>
+                  </form>
+                  ·
+                  <form class="sec-form" method="post" action="{% url 'adm_token_revocar' t.pk %}">
+                    {% csrf_token %}
+                    <button class="link" type="submit">Revocar</button>
+                  </form>
+                {% else %}
+                  <span class="muted">Inhabilitado</span>
+                {% endif %}
+              </div>
             </td>
           </tr>
           {% empty %}
@@ -79,7 +99,11 @@
     {{ form.nombre }}
     {{ form.nombre.errors }}
 
-    <p class="muted mt-sm">Usa un token independiente por cada cámara o nodo Jetson para poder revocar credenciales individuales sin detener otras líneas.</p>
+    <label for="{{ form.dias_vigencia.id_for_label }}">{{ form.dias_vigencia.label }}</label>
+    {{ form.dias_vigencia }}
+    {{ form.dias_vigencia.errors }}
+
+    <p class="muted mt-sm">Usa un token independiente por cada cámara o nodo Jetson y rótalo periódicamente (por defecto 90 días) para minimizar el riesgo ante fugas de credenciales.</p>
     <button class="btn mt-md" type="submit" style="inline-size:100%">Generar token</button>
   </form>
 </div>

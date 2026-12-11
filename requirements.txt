@@ -2,3 +2,5 @@ Django>=5.0,<6
 whitenoise>=6.6          # archivos estáticos en producción
 gunicorn>=22.0           # servidor WSGI en Render (no se usa en Windows)
 psycopg[binary]>=3.1     # solo si usas PostgreSQL (DB_NAME definido)
+redis>=5.2               # caché compartida para rate limiting multi-worker (si REDIS_URL está definido)
+certifi>=2024.8          # almacén CA raíz para validación TLS verify-full en PostgreSQL

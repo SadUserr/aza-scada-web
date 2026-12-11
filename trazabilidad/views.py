@@ -11,7 +11,7 @@ from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
 from django.core.validators import validate_email
-from django.db import connection
+from django.db import connection, transaction
 from django.db.models import Avg, Count, Max, Min, ProtectedError, Q
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -68,10 +68,12 @@ def _filtrar(request, qs, defecto_dias=None):
 
 def _kpis_operador():
     hoy = timezone.localdate()
-    qs_hoy = RegistroInspeccion.objects.filter(fecha__date=hoy)
-    total = qs_hoy.count()
-    ap = qs_hoy.filter(estado__nombre=RegistroInspeccion.APROBADO).count()
-    re = qs_hoy.filter(estado__nombre=RegistroInspeccion.RECHAZADO).count()
+    stats = RegistroInspeccion.objects.filter(fecha__date=hoy).aggregate(
+        total=Count("id"),
+        ap=Count("id", filter=Q(estado__nombre=RegistroInspeccion.APROBADO)),
+        re=Count("id", filter=Q(estado__nombre=RegistroInspeccion.RECHAZADO)),
+    )
+    total, ap, re = stats["total"] or 0, stats["ap"] or 0, stats["re"] or 0
     return {
         "hoy_total": total,
         "hoy_ap": ap,
@@ -356,11 +358,12 @@ def op_alarma_atender(request, pk):
     return redirect("op_alarmas")
 
 
-@rol_requerido(OP, SUP)
-def detalle(request, pk):                                                # detalle + CU14
+@rol_requerido(OP, SUP, ADM)
+def detalle(request, pk):                                                # detalle + CU14 + revisión Admin
     reg = get_object_or_404(
         RegistroInspeccion.objects.select_related(
-            "lote", "lote__operador_inicio", "lote__operador_fin", "receta", "estado", "turno", "operador"
+            "lote", "lote__operador_inicio", "lote__operador_fin",
+            "receta", "estado", "estado_original", "turno", "operador", "revisado_por",
         ), pk=pk
     )
     form = ObservacionForm(request.POST or None)
@@ -391,6 +394,50 @@ def detalle(request, pk):                                                # detal
     return render(request, "detalle.html", {
         "r": reg, "form": form, "metricas": metricas, "resumen_m": resumen_m, "desviacion": desviacion,
         "obs": reg.observaciones.select_related("usuario")})
+
+
+@rol_requerido(ADM)
+@require_POST
+def adm_inspeccion_decision(request, pk):
+    """Aprobación o rechazo administrativo auditado de una inspección con justificación obligatoria."""
+    reg = get_object_or_404(RegistroInspeccion.objects.select_related("estado", "estado_original", "lote"), pk=pk)
+    decision = request.POST.get("decision", "").strip()
+    justificacion = request.POST.get("justificacion", "").strip()
+
+    if decision not in (RegistroInspeccion.APROBADO, RegistroInspeccion.RECHAZADO):
+        messages.error(request, "Selecciona una decisión válida (Aprobado o Rechazado).")
+        return redirect("detalle", pk=pk)
+    if len(justificacion) < 10 or len(justificacion) > 500:
+        messages.error(request, "Ingresa una justificación técnica obligatoria (entre 10 y 500 caracteres).")
+        return redirect("detalle", pk=pk)
+
+    estado_ant = reg.estado.nombre
+    nuevo_estado = EstadoInspeccion.objects.get_or_create(nombre=decision)[0]
+    with transaction.atomic():
+        if reg.estado_original_id is None:
+            reg.estado_original = reg.estado
+        reg.estado = nuevo_estado
+        reg.revisado_por = request.user
+        reg.fecha_revision = timezone.now()
+        reg.justificacion_revision = justificacion
+        reg.save(update_fields=[
+            "estado_original", "estado", "revisado_por", "fecha_revision", "justificacion_revision"
+        ])
+        Observacion.objects.create(
+            registro=reg,
+            usuario=request.user,
+            tipo="correccion",
+            descripcion=f"[Decisión administrativa: {estado_ant} → {decision}] {justificacion}"[:500],
+        )
+        registrar_auditoria(
+            "Inspecciones",
+            f"Decisión administrativa ({decision})",
+            f"{reg.codigo} (lote {reg.lote.codigo}): {estado_ant} → {decision} · Justificación: {justificacion}",
+            request=request,
+        )
+    log.info("admin %s decidió %s en %s (antes %s)", request.user.username, decision, reg.codigo, estado_ant)
+    messages.success(request, f"Decisión registrada y auditada: {reg.codigo} marcado como {decision}.")
+    return redirect("detalle", pk=pk)
 
 
 # ---------------------------------------------------------------- Supervisor
@@ -735,9 +782,14 @@ def adm_panel(request):
     ).annotate(n_insp=Count("inspecciones")).order_by("-fecha_inicio")
     rend_ops = _rendimiento_operadores(qs_7d)
 
+    inspecciones_recientes = RegistroInspeccion.objects.select_related(
+        "lote", "receta", "estado", "operador", "revisado_por"
+    )[:10]
+
     return render(request, "admin/panel.html", {
         "resumen": _resumen_admin(),
         "lotes_en_curso": lotes_en_curso,
+        "inspecciones_recientes": inspecciones_recientes,
         "rendimiento_turnos": _rendimiento_turnos(qs_7d),
         "rendimiento_operadores": rend_ops[:6],
         "chart_operadores": _chart_eficiencia_operadores(rend_ops),
@@ -967,14 +1019,21 @@ def adm_lote_eliminar(request, pk):                                      # Elimi
 
 
 @rol_requerido(ADM)
-def adm_tokens(request):                                                 # emisión de tokens de captura
-    form, nuevo = TokenForm(request.POST or None), None
+def adm_tokens(request):                                                 # emisión de tokens con expiración y rotación
+    form, nuevo = TokenForm(request.POST or None), request.session.pop("token_rotado_claro", None)
     if request.method == "POST" and request.POST.get("accion") == "crear" and form.is_valid():
-        t, nuevo = TokenApi.crear(form.cleaned_data["nombre"], request.user)
-        log.info("admin %s creó el token de captura #%s (%s)", request.user.username, t.pk, t.nombre)
-        registrar_auditoria("Tokens API", "Emisión de token", f"Token #{t.pk} para estación '{t.nombre}'", request=request)
+        dias = form.cleaned_data["dias_vigencia"]
+        t, nuevo = TokenApi.crear(form.cleaned_data["nombre"], request.user, dias_vigencia=dias)
+        log.info("admin %s creó el token de captura #%s (%s, %s días)", request.user.username, t.pk, t.nombre, dias)
+        registrar_auditoria(
+            "Tokens API", "Emisión de token",
+            f"Token #{t.pk} para estación '{t.nombre}' (vigencia {dias} días)", request=request,
+        )
         form = TokenForm()
-    return render(request, "admin/tokens.html", {"form": form, "nuevo": nuevo, "tokens": TokenApi.objects.all().order_by("-fecha_creacion")})
+    return render(request, "admin/tokens.html", {
+        "form": form, "nuevo": nuevo,
+        "tokens": TokenApi.objects.select_related("creado_por").order_by("-fecha_creacion"),
+    })
 
 
 @rol_requerido(ADM)
@@ -985,6 +1044,28 @@ def adm_token_revocar(request, pk):
     t.save(update_fields=["activo"])
     log.info("admin %s revocó el token de captura #%s (%s)", request.user.username, t.pk, t.nombre)
     registrar_auditoria("Tokens API", "Revocación de token", f"Revocó token #{t.pk} ('{t.nombre}')", request=request)
+    return redirect("adm_tokens")
+
+
+@rol_requerido(ADM)
+@require_POST
+def adm_token_rotar(request, pk):
+    """Revoca el token actual y genera uno nuevo atómicamente para la misma estación."""
+    anterior = get_object_or_404(TokenApi, pk=pk)
+    try:
+        dias = max(1, min(365, int(request.POST.get("dias_vigencia", TokenApi.DIAS_VIGENCIA_DEFECTO))))
+    except ValueError:
+        dias = TokenApi.DIAS_VIGENCIA_DEFECTO
+    nuevo_obj, claro = TokenApi.rotar(anterior, request.user, dias_vigencia=dias)
+    request.session["token_rotado_claro"] = claro
+    log.info("admin %s rotó el token #%s -> #%s (%s)", request.user.username, anterior.pk, nuevo_obj.pk, anterior.nombre)
+    registrar_auditoria(
+        "Tokens API",
+        "Rotación de token",
+        f"Rotó credencial de '{anterior.nombre}': #{anterior.pk} revocado → #{nuevo_obj.pk} vigente {dias} días",
+        request=request,
+    )
+    messages.success(request, f"Token de '{anterior.nombre}' rotado correctamente (vigencia {dias} días).")
     return redirect("adm_tokens")
 
 
@@ -1034,8 +1115,14 @@ def adm_respaldo_json(request):
                 "operador": r.operador.username if r.operador else None,
                 "carpeta": r.carpeta,
                 "metricas": r.metricas,
+                "estado_original": r.estado_original.nombre if r.estado_original else None,
+                "revisado_por": r.revisado_por.username if r.revisado_por else None,
+                "fecha_revision": r.fecha_revision.isoformat() if r.fecha_revision else None,
+                "justificacion_revision": r.justificacion_revision or None,
             }
-            for r in RegistroInspeccion.objects.select_related("lote", "estado", "turno", "operador")[:2000]
+            for r in RegistroInspeccion.objects.select_related(
+                "lote", "estado", "estado_original", "turno", "operador", "revisado_por"
+            )[:2000]
         ],
         "observaciones": [
             {

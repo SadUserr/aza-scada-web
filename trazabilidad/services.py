@@ -33,10 +33,16 @@ def _alarma(nivel, tipo, desc, lote=None, registro=None):
 
 
 def validar_token(token):
-    """CU15 pasos 1–2: calcula el hash y lo compara con los tokens activos."""
+    """CU15 pasos 1–2: calcula el hash, verifica estado activo y vigencia (expiración)."""
     if not token:
         return None
-    return TokenApi.objects.filter(token_hash=TokenApi.hash(token), activo=True).first()
+    tok = TokenApi.objects.filter(token_hash=TokenApi.hash(token), activo=True).first()
+    if tok is None:
+        return None
+    if tok.expirado:
+        log.warning("api: token de captura #%s (%s) expirado", tok.pk, tok.nombre)
+        return None
+    return tok
 
 
 def validar_datos(d):

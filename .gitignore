@@ -7,5 +7,7 @@ logs/
 staticfiles/
 capturas/
 .demo_token*.txt
+.cola_pendientes.db*
+.coverage
 *.docx
 *.bak

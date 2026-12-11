@@ -56,6 +56,22 @@ TEMPLATES = [{
 }]
 WSGI_APPLICATION = "aza.wsgi.application"
 
+def _pg_options(default_sslmode="prefer"):
+    """Opciones TLS de PostgreSQL: soporta verify-full/verify-ca con certificado CA raíz."""
+    sslmode = os.getenv("DB_SSLMODE", default_sslmode)
+    opts = {"sslmode": sslmode}
+    rootcert = os.getenv("DB_SSLROOTCERT", "").strip()
+    if rootcert:
+        opts["sslrootcert"] = rootcert
+    elif sslmode in ("verify-ca", "verify-full"):
+        try:
+            import certifi
+            opts["sslrootcert"] = certifi.where()
+        except ImportError:
+            pass
+    return opts
+
+
 # Base de datos: PostgreSQL si hay DB_NAME o DATABASE_URL (informe 6.1); SQLite para desarrollo rápido.
 if os.getenv("DB_NAME"):
     DATABASES = {"default": {
@@ -64,7 +80,7 @@ if os.getenv("DB_NAME"):
         "PASSWORD": os.getenv("DB_PASSWORD", ""), "HOST": os.getenv("DB_HOST", "localhost"),
         "PORT": os.getenv("DB_PORT", "5432"),
         "CONN_MAX_AGE": 60,
-        "OPTIONS": {"sslmode": os.getenv("DB_SSLMODE", "prefer")},
+        "OPTIONS": _pg_options("prefer"),
     }}
 elif os.getenv("DATABASE_URL"):
     from urllib.parse import unquote, urlparse
@@ -77,13 +93,23 @@ elif os.getenv("DATABASE_URL"):
         "HOST": _u.hostname or "localhost",
         "PORT": str(_u.port or 5432),
         "CONN_MAX_AGE": 60,
-        "OPTIONS": {"sslmode": os.getenv("DB_SSLMODE", "require")},
+        "OPTIONS": _pg_options("require"),
     }}
 else:
     # SQLite solo para desarrollo: un único escritor a la vez. La prueba PR-02 mostró bloqueos con varios
     # procesos; por eso producción usa PostgreSQL. timeout + IMMEDIATE reducen esos bloqueos en desarrollo.
     DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": BASE_DIR / "db.sqlite3",
                              "OPTIONS": {"timeout": 20, "transaction_mode": "IMMEDIATE"}}}
+
+# Caché distribuida: usa Redis si existe REDIS_URL (comparte rate limiting entre múltiples workers Gunicorn).
+_redis_url = os.getenv("REDIS_URL", "").strip()
+if _redis_url and not _TESTING:
+    CACHES = {"default": {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": _redis_url,
+    }}
+else:
+    CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 
 AUTH_USER_MODEL = "cuentas.Usuario"
 PASSWORD_HASHERS = ["cuentas.hashers.PBKDF2600k"]            # PBKDF2-HMAC-SHA256, 600.000 it. (6.4)
@@ -105,7 +131,7 @@ SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"
 
 # Identidad, versión y autoría visible en pie de página y sección Acerca de
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.2.0"
 APP_AUTORES = "Benjamín Hernán González Soto y Martín Ignacio Rivera Cuevas"
 
 # Políticas definidas en el informe (7.1) — valores iniciales de ConfiguracionSeguridad

@@ -832,3 +832,145 @@ class PruebasFuncionales(Base):
         r = login("sup").get("/supervisor/informe/")
         self.assertContains(r, '<th scope="col">Operador</th>')
         self.assertContains(r, self.op.nombre_completo)
+
+    def test_PI57_admin_aprueba_rechaza_inspeccion_con_auditoria(self):
+        r_api = self.api({"lote": "L1", "id_batch": "DEC-1", "angulo": 14.8})
+        pk = r_api.json()["id"]
+        # Operador y Supervisor no pueden reclasificar (403)
+        self.assertEqual(login("op").post(f"/inspeccion/{pk}/decision/", {"decision": "Aprobado", "justificacion": "Motivo válido largo"}).status_code, 403)
+        self.assertEqual(login("sup").post(f"/inspeccion/{pk}/decision/", {"decision": "Aprobado", "justificacion": "Motivo válido largo"}).status_code, 403)
+        adm = login("adm")
+        # Admin sí puede ver el detalle
+        self.assertEqual(adm.get(f"/inspeccion/{pk}/").status_code, 200)
+        # Justificación muy corta se rechaza
+        adm.post(f"/inspeccion/{pk}/decision/", {"decision": "Aprobado", "justificacion": "corto"})
+        self.assertEqual(RegistroInspeccion.objects.get(pk=pk).estado.nombre, "Rechazado")
+        # Decisión válida aprueba, preserva estado_original y ángulo, y registra auditoría + observación
+        motivo = "Medición verificada con calibrador patrón en línea sin desviación real."
+        adm.post(f"/inspeccion/{pk}/decision/", {"decision": "Aprobado", "justificacion": motivo})
+        reg = RegistroInspeccion.objects.select_related("estado", "estado_original", "revisado_por").get(pk=pk)
+        self.assertEqual((reg.estado.nombre, reg.estado_original.nombre, reg.revisado_por, reg.angulo),
+                         ("Aprobado", "Rechazado", self.adm, 14.8))
+        self.assertEqual(reg.justificacion_revision, motivo)
+        self.assertTrue(reg.observaciones.filter(tipo="correccion", usuario=self.adm).exists())
+        self.assertTrue(RegistroAuditoria.objects.filter(modulo="Inspecciones", accion="Decisión administrativa (Aprobado)").exists())
+
+    def test_PI58_expiracion_y_rotacion_tokens_api(self):
+        tok_obj, claro = TokenApi.crear("Estación Rotable", self.adm, dias_vigencia=30)
+        self.assertTrue(tok_obj.vigente)
+        self.assertGreaterEqual(tok_obj.dias_restantes, 29)
+        # Simular vencimiento -> API rechaza 401
+        tok_obj.fecha_expiracion = timezone.now() - timedelta(hours=1)
+        tok_obj.save(update_fields=["fecha_expiracion"])
+        self.assertTrue(tok_obj.expirado)
+        r_exp = self.api({"lote": "L1", "id_batch": "EXP-1", "angulo": 12.5}, tok=claro)
+        self.assertEqual(r_exp.status_code, 401)
+        # Rotación atómica por Administrador
+        adm = login("adm")
+        r_rot = adm.post(f"/administracion/tokens/{tok_obj.pk}/rotar/", {"dias_vigencia": "60"})
+        self.assertRedirects(r_rot, "/administracion/tokens/", fetch_redirect_response=False)
+        r_tok_page = adm.get("/administracion/tokens/")
+        nuevo_claro = r_tok_page.context["nuevo"]
+        self.assertTrue(nuevo_claro and nuevo_claro != claro)
+        tok_obj.refresh_from_db()
+        self.assertFalse(tok_obj.activo)
+        self.assertEqual(self.api({"lote": "L1", "id_batch": "ROT-1", "angulo": 12.5}, tok=nuevo_claro).status_code, 201)
+        self.assertTrue(RegistroAuditoria.objects.filter(modulo="Tokens API", accion="Rotación de token").exists())
+
+    def test_PI59_simulador_store_and_forward_cola_local(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        import simulador
+
+        with tempfile.TemporaryDirectory() as td:
+            cola = simulador.ColaLocal(str(Path(td) / "cola.db"))
+            p1 = simulador.construir_payload("L1", 1, 12.5)
+            p2 = simulador.construir_payload("L1", 2, 12.6)
+            cola.encolar(p1)
+            cola.encolar(p2)
+            self.assertEqual(cola.contar(), 2)
+            # Corte persistente: no borra la cola
+            with patch.object(simulador, "enviar_uno", return_value=(None, "Connection refused")):
+                env, rest = simulador.drenar_cola("http://127.0.0.1:8000", "tok", cola)
+                self.assertEqual((env, rest), (0, 2))
+            # Reconexión (201 + 409 idempotente): drena todo
+            with patch.object(simulador, "enviar_uno", side_effect=[(201, '{"id":1}'), (409, '{"error":"dup"}')]):
+                env, rest = simulador.drenar_cola("http://127.0.0.1:8000", "tok", cola)
+                self.assertEqual((env, rest), (2, 0))
+
+    def test_PI60_concurrencia_codigos_lote_sin_duplicados(self):
+        from unittest.mock import patch
+        l_base = Lote.crear_con_codigo_seguro(self.receta)
+        # Simula colisión concurrente devolviendo el código ya ocupado en el 1.er intento
+        real_gen = Lote.generar_codigo
+        llamadas = {"n": 0}
+
+        def gen_con_colision(rec, fecha=None):
+            llamadas["n"] += 1
+            return l_base.codigo if llamadas["n"] == 1 else real_gen(rec, fecha=fecha)
+
+        with patch.object(Lote, "generar_codigo", side_effect=gen_con_colision):
+            l_sig = Lote.crear_con_codigo_seguro(self.receta)
+        self.assertNotEqual(l_base.codigo, l_sig.codigo)
+        self.assertEqual(llamadas["n"], 2)
+
+    def test_PI61_ciclo_respaldo_y_restauracion_verificada(self):
+        import io
+        import tempfile
+        from pathlib import Path
+        from django.core.management import call_command
+
+        adm = login("adm")
+        adm.post("/administracion/usuarios/", {
+            "accion": "seguridad", "max_intentos_fallidos": 4, "minutos_bloqueo": 25,
+            "login_rate_limit": 15, "captcha_activo": "on",
+        })
+        r_api = self.api({"lote": "L1", "id_batch": "BK-01", "angulo": 14.5})
+        pk = r_api.json()["id"]
+        adm.post(f"/inspeccion/{pk}/decision/", {"decision": "Aprobado", "justificacion": "Revisión validada para respaldo."})
+        raw_backup = adm.get("/administracion/respaldo/").content
+
+        with tempfile.TemporaryDirectory() as td:
+            bfile = Path(td) / "respaldo.json"
+            bfile.write_bytes(raw_backup)
+            out = io.StringIO()
+            call_command("restaurar_respaldo", str(bfile), "--dry-run", stdout=out)
+            self.assertIn("DRY-RUN OK", out.getvalue())
+
+            # Borrar registros operacionales y alterar política
+            Alarma.objects.all().delete()
+            Observacion.objects.all().delete()
+            RegistroInspeccion.objects.all().delete()
+            Lote.objects.all().delete()
+            cfg = ConfiguracionSeguridad.actual()
+            cfg.max_intentos_fallidos = 9
+            cfg.save()
+
+            out2 = io.StringIO()
+            call_command("restaurar_respaldo", str(bfile), stdout=out2)
+            self.assertIn("Restauración completada", out2.getvalue())
+            self.assertEqual(ConfiguracionSeguridad.actual().max_intentos_fallidos, 4)
+            restored = RegistroInspeccion.objects.select_related("estado", "estado_original").get(id_batch="BK-01")
+            self.assertEqual((restored.estado.nombre, restored.estado_original.nombre), ("Aprobado", "Rechazado"))
+            self.assertTrue(restored.observaciones.exists())
+
+    def test_PI62_seed_demo_volumen_configurable(self):
+        import io
+        from django.core.management import call_command
+        out = io.StringIO()
+        call_command("seed_demo", "--cantidad", "60", stdout=out)
+        self.assertGreaterEqual(RegistroInspeccion.objects.count(), 60)
+        self.assertEqual(Receta.objects.get(nombre="TF-6 mm").rendimiento_km, 8.0)
+
+    def test_PI63_tls_verify_full_y_panel_inspecciones_admin(self):
+        import os
+        from unittest.mock import patch
+        from aza.settings import _pg_options
+
+        with patch.dict(os.environ, {"DB_SSLMODE": "verify-full", "DB_SSLROOTCERT": "/etc/ssl/supabase-ca.crt"}):
+            opts = _pg_options()
+        self.assertEqual(opts, {"sslmode": "verify-full", "sslrootcert": "/etc/ssl/supabase-ca.crt"})
+        mk_registro(self.lote, "PNL-1", 12.5)
+        r = login("adm").get("/administracion/panel/")
+        self.assertContains(r, "Revisar / Decidir")
