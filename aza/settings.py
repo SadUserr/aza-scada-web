@@ -144,7 +144,9 @@ API_LIMITE_POR_MINUTO = int(os.getenv("API_LIMITE_POR_MINUTO", "120"))   # lími
 API_MAX_BYTES = 10_000
 TRUSTED_PROXY_HOPS = int(os.getenv("TRUSTED_PROXY_HOPS", "1" if _render_host else "0"))
 
-# Recuperación de contraseña vía correo electrónico (SMTP por variables de entorno)
+# Recuperación de contraseña vía correo electrónico (Resend HTTPS puerto 443 o SMTP por variables de entorno)
+RESEND_API_KEY = os.getenv("RESEND_API_KEY", "").strip()
+RESEND_FROM_EMAIL = os.getenv("RESEND_FROM_EMAIL", "Aceros AZA SCADA <onboarding@resend.dev>").strip()
 EMAIL_HOST = os.getenv("EMAIL_HOST", "").strip()
 EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
 EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "").strip()
@@ -153,10 +155,12 @@ EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "1") == "1"
 EMAIL_USE_SSL = os.getenv("EMAIL_USE_SSL", "0") == "1"
 EMAIL_TIMEOUT = int(os.getenv("EMAIL_TIMEOUT", "10"))
 DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", EMAIL_HOST_USER or "no-reply@aza-scada.local")
-if EMAIL_HOST:
-    EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
-elif _TESTING:
+if _TESTING:
     EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+elif RESEND_API_KEY:
+    EMAIL_BACKEND = "cuentas.mail_backend.ResendEmailBackend"
+elif EMAIL_HOST:
+    EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
 else:
     EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
 PASSWORD_RESET_TIMEOUT = int(os.getenv("PASSWORD_RESET_TIMEOUT", "1800"))  # 30 minutos

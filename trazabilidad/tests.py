@@ -974,3 +974,29 @@ class PruebasFuncionales(Base):
         mk_registro(self.lote, "PNL-1", 12.5)
         r = login("adm").get("/administracion/panel/")
         self.assertContains(r, "Revisar / Decidir")
+
+    def test_PI64_resend_email_backend_https(self):
+        import json as _json
+        from unittest.mock import MagicMock, patch
+        from django.core.mail import EmailMessage
+        from cuentas.mail_backend import ResendEmailBackend
+
+        fake_resp = MagicMock(status=200)
+        fake_resp.read.return_value = b'{"id": "re_demo_123"}'
+        fake_conn = MagicMock()
+        fake_conn.getresponse.return_value = fake_resp
+
+        with self.settings(RESEND_API_KEY="re_test_key", RESEND_FROM_EMAIL="AZA <onboarding@resend.dev>"):
+            with patch("cuentas.mail_backend.http.client.HTTPSConnection", return_value=fake_conn):
+                backend = ResendEmailBackend()
+                n = backend.send_messages([
+                    EmailMessage("Prueba", "Enlace https://ejemplo/reset", "x@aza.local", ["op@gmail.com"])
+                ])
+        self.assertEqual(n, 1)
+        args, kwargs = fake_conn.request.call_args
+        self.assertEqual(args[:2], ("POST", "/emails"))
+        self.assertEqual(kwargs["headers"]["Authorization"], "Bearer re_test_key")
+        body = _json.loads(kwargs["body"].decode("utf-8"))
+        self.assertEqual(body["from"], "AZA <onboarding@resend.dev>")
+        self.assertEqual(body["to"], ["op@gmail.com"])
+        fake_conn.close.assert_called_once()
